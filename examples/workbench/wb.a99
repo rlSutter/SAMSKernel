@@ -175,7 +175,8 @@ RS2    LI   R0,9*COLS+2
        MOV  @NERR,R1
        LI   R2,AERR
        BL   @DECW
-       LI   R0,9*COLS+6
+       MOV  R3,R0              DECW leaves the digit count in R3: the label
+       AI   R0,9*COLS+3        follows the number after one blank
        LI   R1,SERRS
        LI   R2,AERR
        BL   @PUTS

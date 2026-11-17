@@ -3366,6 +3366,19 @@ def workbenchfull():
     want = ['9     label defined twice', '5     unknown operation', '6     undefined symbol', '7     jump out of range', '7     undefined symbol', '9     label changed between passes']
     norm = [' '.join(r.split()) for r in rows]
     check(all(' '.join(w.split()) in norm for w in want), 'the error list shows each error with its own message and line: %s' % [r for r in norm if r[:1].isdigit()][:6])
+    # an image over 4,096 bytes is one error, at its first byte over (it was one error for every byte after it: 1709 of them for Reversi-sized sources)
+    over = os.path.join(tempfile.mkdtemp(), 'big.a99')
+    open(over, 'w').write('       COPY "kernel.equ"\n       AORG >C000\n       DATA INIT,TICK,INIT,0\nINIT   RT\nTICK   RT\n       BSS 4100\n       DATA 1,2,3,4,5\n')
+    m3, img3 = asmharness.workbench_ui('<WAIT 10>nBIG/A99<ENTER><WAIT 10>a<WAIT 1500>', 4000, [over])
+    rows = [' '.join(l.split()) for l in sim9900.screen(m3).split('\n') if l.strip()]
+    check(m3.rw(0x2300 + 526) == 1 and rows.count('6 program over 4096 bytes') == 1 and '1 errors:' in rows,
+          'a program over 4,096 bytes is reported once, not once for each byte past the end: %d error(s) %s' % (m3.rw(0x2300 + 526), [r for r in rows if 'errors' in r or 'over' in r]))
+    # a four-digit error count leaves a blank before "errors:" (the count used to run into the label)
+    many = os.path.join(tempfile.mkdtemp(), 'many.a99')
+    open(many, 'w').write('       COPY "kernel.equ"\n       AORG >C000\n' + '       FROB R1\n' * 1000 + '       END\n')
+    m4, img4 = asmharness.workbench_ui('<WAIT 10>nMANY/A99<ENTER><WAIT 10>a<WAIT 6000>', 16000, [many])
+    rows = [l.strip() for l in sim9900.screen(m4).split('\n') if l.strip()]
+    check(m4.rw(0x2300 + 526) == 1000 and '1000 errors:' in rows, 'a four-digit error count is separated from the word errors: %r' % [r for r in rows if 'errors' in r])
 
 def modes():
     """Every display mode: the modes demo application (examples/modes) run in the

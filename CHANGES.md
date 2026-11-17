@@ -1,5 +1,12 @@
 # Changes
 
+## 1.38.3 (16 November 2026; cosmetic fixes found in the owner's screenshot of assembling `DSK1.ASM/A99`)
+
+- **A program over 4,096 bytes is now one error, not one for every byte past the end.** The assembler noted `program over 4096 bytes` for each byte it could not store, so a source that overran by 1,700 bytes showed `1709errors:` and a screen of identical lines. It notes the overrun once, at the first byte over (`OVFSEEN`, `APPRAM+588`, cleared at the start of each assembly), so the list shows the line where the program outgrew its 4,096 bytes and the other errors the file has.
+- **The error count no longer runs into the word `errors:`.** The label was at a fixed column, so a count of four digits touched it. It now follows the count (`DECW` returns the digit count in R3) after one blank: `5 errors:`, `1709 errors:`.
+- Both are in the workbench only (`asm.a99`, `wb.a99`); the kernel and `kernel.equ` are unchanged, so the kernel build ID is still `CD934516` and module programs built for 1.38.1 or 1.38.2 still run. The old split copies `asm_head.a99` and the like in `examples/workbench/` are not part of the build and were not touched.
+- Tests: group `workbenchfull` gained two checks (the overrun is one error and one line on the screen; 1,000 errors show as `1000 errors:`). Checklist row G3. 71 groups, 685 checks.
+
 ## 1.38.2 (15 November 2026; from the owner's reports on 13-14 November)
 
 - **Typing a file name in the workbench no longer flickers the whole screen.** Every key at the name prompt did a full `REDRAW` (clear the screen, repaint everything: thousands of VRAM bytes, and a visible flash). Now only the name's row is repainted (`NAMROW` in `examples/workbench/wb.a99`: the name in bold, the cursor after it, a blank where the cursor was); leaving the name (ENTER, FCTN =) still redraws the whole screen, because the whole screen changes. Group `workbench` gained two checks: two typed characters write 34 bytes of VRAM (a redraw is thousands), and deleting leaves the cursor right after the name with a blank after it. **The kernel is unchanged**: `kernel.equ` and so the workbench's kernel build ID (`CD934516`) are byte for byte those of 1.38.1, and module programs built for 1.38.1 still run. Only the workbench module changed (2,470 bytes), so only `workbench8.bin`, `workbench-360k.dsk` (its `WB/A99`) and `workbench-diskstart-360k.dsk` (`WBENCH/B03`) differ from 1.38.1's; the other images are the same files. The catalog's UP and DOWN keys still redraw the whole screen; nothing was reported there.

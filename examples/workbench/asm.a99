@@ -66,6 +66,7 @@ OPCODE EQU  APPRAM+570
 LABF   EQU  APPRAM+572         this line has a label
 LABNM  EQU  APPRAM+574         12 bytes: the label
 COPYF  EQU  APPRAM+586         non-zero: the line was a COPY (name in INCNM)
+OVFSEEN EQU APPRAM+588         non-zero: the overrun was reported (once)
 * 32 bytes: the include's full name, in the main file's directory
 INCNM  EQU   APPRAM+5984
 * 32 bytes: the same name on the device alone (tried if INCNM is not there)
@@ -706,6 +707,9 @@ EB1    MOV  @LC,R1
        S    @ORGB,R1
        CI   R1,OUTMAX
        JL   EB2
+       MOV  @OVFSEEN,@OVFSEEN  the overrun is reported once, at its first byte,
+       JNE  EB8                not once for every byte after it
+       SETO @OVFSEEN
        LI   R0,E_OVF
        BL   @ERR
        JMP  EB8
@@ -1788,6 +1792,7 @@ PASSIN CLR  @LC
 * OUTBUF hold the image.
 ASMGO  .enter
        CLR  @NERR
+       CLR  @OVFSEEN
        CLR  @OUTLEN
        CLR  @ORGSET
        CLR  @ORGB

@@ -140,6 +140,7 @@ The kernel has been run on 1M-or-smaller real cards by its ancestors (Press, The
 | A1 | `images/aim8.bin`: the turret in the middle fires every second or so at the ring | the ring drifts and bounces in the box; a bullet through its hollow middle is a miss; SHOTS and HITS on the top line | pixel-exact collision (`SPMPIX`), `FXATN2` and `FXPOL` on a real F18A's sprites |
 | G1 | the workbench (`images/workbench8.bin`): `E` on a long source, hold the down arrow until the text scrolls | the title bar's first four characters (`SAMS`) stay as they are | the GPU program touches no VRAM below `>0960` (1.38.1; before it, an F18A's workspace at 0 put its registers on the first four name table cells) |
 | G2 | the workbench (`images/workbench8.bin`, 1.38.2): `N`, then type `DSK1.HELLO/A99` slowly and with backspaces | only the name line changes as you type; the rest of the screen does not flash (1.38.2; before it every key redrew the whole screen) | the name prompt repaints one row |
+| G3 | the workbench (`images/workbench8.bin`, 1.38.3): assemble a source that makes more than 4,096 bytes (for example `ED/A99`) | one line, `program over 4096 bytes`, under `1 errors:`; not a list of errors; and with many errors the count and the word `errors:` have a blank between them | the overrun is reported once; the count is followed by a blank |
 | A2 | `images/spritemotion8.bin` | eight balls bouncing off the walls and each other | the motion table, `SPMBOX`, `SPMHIT` and `SPMSWP` on real sprites |
 
 ## How to report
