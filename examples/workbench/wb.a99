@@ -312,8 +312,45 @@ TKNDEL CLR  R1
        MOVB R1,@SRCNAME
        JMP  TKN8
 TKN9   CLR  @MODE
-TKN8   BL   @REDRAW
+       BL   @REDRAW            leaving the name: the whole screen changes
        B    @TK9
+TKN8   BL   @NAMROW            typing: only the name's row changes
+       B    @TK9
+
+* NAMROW - repaint the file name's row and nothing else, so that typing a
+* name does not blank and redraw the whole screen at every key (it flickered).
+* The name, the cursor (the cell right after the last character) and the one
+* cell after it, which erases the cursor's old place after a delete.
+NAMROW .enter
+       LI   R0,2*COLS+8
+       LI   R1,SRCNAME
+       LI   R2,ABOLD
+       BL   @PUTS
+       CLR  R0
+       MOVB @SRCNAME,R0
+       SRL  R0,8
+       AI   R0,2*COLS+8        the cell right after the last character
+       LI   R1,>1500           the cursor
+       LI   R2,1
+       BL   @FILLN
+       CLR  R0
+       MOVB @SRCNAME,R0
+       SRL  R0,8
+       AI   R0,2*COLS+8
+       LI   R1,ANORM           the cursor's attribute (the name's is bold)
+       LI   R2,2
+       BL   @FILLA
+       CLR  R0
+       MOVB @SRCNAME,R0
+       SRL  R0,8
+       CI   R0,31              a full name: no cell after the cursor in the row
+       JHE  NR9
+       AI   R0,2*COLS+9
+       LI   R1,>2000           a blank, where the cursor was
+       LI   R2,1
+       BL   @FILLN
+NR9    .leave
+       RT
 
 * Calling the assembler: .callmod PG_ASM,4 maps the assembler module for one
 * call to its entry number 4 (ASMGO), then maps the shell back, so the

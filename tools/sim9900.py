@@ -314,6 +314,7 @@ class Machine:
                     self.pal_mode = (idx + 1, None)
                 return
             self.vram[self.vaddr] = val
+            self.vwcount = getattr(self, 'vwcount', 0) + 1     # how many bytes the program wrote to VRAM (a test can tell a one-row repaint from a whole-screen one)
             self.vaddr = (self.vaddr + 1) & 0x3FFF
             self.vlatch = None
             return
@@ -835,6 +836,8 @@ class CPU:
         pc0 = self.pc - 2
         if self.trace:
             print(f"{pc0:04X} {op:04X} R0={self.reg(0):04X} R1={self.reg(1):04X} R5={self.reg(5):04X}")
+        if m.tifdc is not None and m.tifdc.rom_on and getattr(m.tifdc, 'hook', None) and m.tifdc.hook_lo <= pc0 <= m.tifdc.hook_hi:
+            m.tifdc.hook(m, self, pc0)         # a controller emulated as js99er's Generic one is: by code that runs when the CPU reaches the DSR's entry
         if op == 0x0180:                       # simulator trap: fake DSR
             self.flag('E', not m.dsr_trap(self))
             return

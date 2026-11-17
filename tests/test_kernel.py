@@ -3330,6 +3330,16 @@ def workbench():
     check(row[end] == 0x15 and row[end - 1] == ord('B') and row[end + 1] == 32,
           'the name\'s cursor (glyph >15) is at column %d, right after the B at %d' % (row.index(0x15), end - 1))
 
+    # typing a file name repaints the name's row, not the whole screen (it flickered: every key blanked and redrew all of it)
+    m0, _ = asmharness.workbench_ui('<WAIT 10>n<WAIT 20>', 200, [])
+    m2, _ = asmharness.workbench_ui('<WAIT 10>nAB<WAIT 20>', 200, [])
+    extra = getattr(m2, 'vwcount', 0) - getattr(m0, 'vwcount', 0)
+    check(0 < extra < 200, 'typing two characters of a file name writes %d bytes of VRAM (a row, not a screen: a whole redraw is thousands)' % extra)
+    m3, _ = asmharness.workbench_ui('<WAIT 10>nAB<F-s><F-s><WAIT 20>', 200, [])
+    row = [m3.vram[2 * 80 + c] for c in range(0, 30)]
+    check(row[8:14] == list(b'DSK1.\x15') or (row[8:13] == list(b'DSK1.') and row[13] == 0x15 and row[14] == 32),
+          'deleting characters leaves the cursor right after the name and a blank after it: %r' % bytes(row[8:16]))
+
 def workbenchfull():
     """The whole round on the simulated TI: type a program in the editor, assemble it, run it."""
     import asmharness, tifdc
