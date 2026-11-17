@@ -4048,6 +4048,66 @@ def obj2ea5():
           'the objects read off a TI disk (DIS/FIX 80 files AOBJ and BOBJ) give the same image: %s' % (r.stdout.strip() or 'nothing')[:90])
 
 
+def jsgeneric():
+    """js99er's "Generic" floppy disk controller (tools/jsgeneric.py: a 160-byte ROM whose routines do nothing, and an emulator that does the work
+    when the CPU reaches them).  Reported 13 November 2026: a disk-started program (hello-diskstart-360k.dsk) run from the workbench cartridge's
+    RUN PROGRAM FILE on that controller showed a garbled screen.  Not reproduced here or in js99er itself (run headless in a browser, with F18A and
+    SAMS 1M, 4M or 16M and the same files): this group keeps what was checked.  The runner loads the bootstrap through the controller's DSR,
+    the bootstrap reads the three bank files and the catalog through the same DSR, and the kernel starts: the application's screen shows."""
+    import tempfile, jsgeneric as jg
+    cart = build('tests/apps/ea5')
+    bank0 = cart[:8192]
+    def word(a):
+        return int.from_bytes(bank0[a - 0x6000:a - 0x6000 + 2], 'big')
+    entry, e = None, word(0x6006)
+    while e:
+        n = bank0[e + 4 - 0x6000]
+        if bank0[e + 5 - 0x6000:e + 5 - 0x6000 + n].decode() == 'RUN PROGRAM FILE':
+            entry = word(e + 2)
+        e = word(e)
+    check(entry is not None, 'the cartridge lists RUN PROGRAM FILE (entry >%04X)' % (entry or 0))
+    d = tempfile.mkdtemp()
+    rh = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'examples', 'hello'), '--out', d + '/h', '--disk', '--geometry', 'dsdd'], capture_output=True, text=True)
+    disk = open(d + '/h/hello.dsk', 'rb').read()
+    open(d + '/pw.a99', 'w').write("       AORG >3000\nPWSTUB LWPI >83E0\n       LI   R0,>3FFF\n       MOV  R0,@>8370\n       LI   R12,>1100\n       LI   R13,>9800\n       LI   R15,>8C02\n       SBO  0\n"
+                                   "       MOV  @>4004,R9\nPW1    MOV  R9,R9\n       JEQ  PWD\n       MOV  R9,@>3F20\n       INCT R9\n       MOV  *R9,R9\n       LI   R12,>1100\n       LI   R13,>9800\n       LI   R15,>8C02\n"
+                                   "       BL   *R9\n       JMP  PW2\nPW2    LI   R12,>1100\n       SBO  0\n       MOV  @>3F20,R9\n       MOV  *R9,R9\n       JMP  PW1\nPWD    SBZ  0\nPWEND  JMP  PWEND\n")
+    subprocess.run([sys.executable, os.environ['XAS99'], '-R', '-b', '-q', d + '/pw.a99', '-o', d + '/pw.bin'], check=True, capture_output=True)
+    pw = open(d + '/pw.bin', 'rb').read()
+    rom = os.environ.get('TI_CONSOLE_ROM')
+    rom = rom if rom and os.path.exists(rom) else None
+    m = sim9900.Machine(bank0)
+    if rom:
+        m.console_rom = sim9900.load_console_rom(rom)
+    m.tifdc = jg.JSGENERIC(image=bytearray(disk))
+    m.presses, m.toggles, end = sim9900.schedule(sim9900.parse_keys('<WAIT 30>hello<ENTER>'))
+    cpu = sim9900.CPU(m)
+    for i, b in enumerate(pw):
+        m.wb(0x3000 + i, b)
+    cpu.pc, cpu.wp, cpu.limi = 0x3000, 0x83E0, 0
+    for k in range(400000):                      # the console's power-up of the cards
+        cpu.step()
+        if cpu.pc == 0x3000 + len(pw) - 2:
+            break
+    m.ww(0x3F00, 0); m.ww(0x3F02, 0)
+    cpu.pc, cpu.wp, cpu.limi = entry, 0x83E0, 2
+    m.ww(0x83E0 + 26, 0x9800); m.ww(0x83E0 + 28, 0x0100); m.ww(0x83E0 + 30, 0x8C02)
+    try:
+        for i in range(400):
+            for k in range(20000):
+                cpu.step()
+            if 'Hello' in ' '.join(sim9900.screen(m).split('\n')[:3]):
+                break
+    except sim9900.Halt:
+        pass
+    text = ' '.join(sim9900.screen(m).split('\n')[:3])
+    check('Hello' in text, 'a kernel disk program run from RUN PROGRAM FILE on the Generic controller: the application\'s screen shows %r' % text[:60])
+    names = [n for n, c in m.tifdc.loads]
+    check(names == ['HELLO', 'HELLO/B01', 'HELLO/B02', 'HELLO/B03'], 'the DSR LOADed the bootstrap and the three bank files, in that order: %s' % m.tifdc.loads)
+    check(any(n == '' or n == 'DSK1.' for o, n in m.tifdc.calls), 'and the bootstrap\'s catalog read (DSK1.) went through it too: %d DSR calls' % len(m.tifdc.calls))
+    img = m.tifdc.image
+    check(bytes(img) == disk, 'the disk image is untouched')
+
 def js99er():
     """js99er's "Myarc floppy controller", ported (tools/jsmyarc.py) with its own DSR ROM and chip model.  Found 12 November 2026 from the
     owner's report that assembling ED/A99 on it looped (the line number past 22,000 of a 1,105-line file): js99er's chip counts every write
@@ -4112,7 +4172,7 @@ def gpuws():
               'the GPU program moves its 80 bytes and leaves VRAM >0000-0007 alone, with the GPU workspace at >%04X (VRAM now %s)' % (wp, bytes(m.vram[0:8]).hex()))
 
 
-GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
+GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
           ('files', files), ('browser', browser), ('modes', modes), ('modesquit', modes_quit), ('music', music), ('rom', rom), ('realdsr', realdsr)]
 
 if __name__ == '__main__':

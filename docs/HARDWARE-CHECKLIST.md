@@ -104,6 +104,7 @@ With `workbench8.bin` (or any cartridge built with `"ea5": true`) on the console
 | R3 | `images/hello-diskstart-sssd.dsk` (the hello program as a kernel disk program): `DSK1.HELLO` | the kernel's hello screen | a kernel disk program through the runner |
 | R4 | a name that is not on the disk; `FCTN =` | `I/O ERROR 7`; the console restarts | the error path and the quit |
 | R5 | `images/obj2ea5-demo.dsk`: `DSK1.LINKA` (two object files linked by `tools/obj2ea5.py`; the image's first file is a four-byte stub, `B @entry`) | `LINKED FROM TWO OBJECT FILES` on row 12 for about three seconds, then the prompt | a linked image, its stub and the order of its files (docs/OBJ2EA5.md), on a real runner |
+| R6 | `images/workbench8.bin` and `images/hello-diskstart-360k.dsk` (both from this release), js99er with F18A, SAMS 1M or more and the Generic floppy controller: option 2, `HELLO` | `Hello, SAMS Kernel` (1.38.1 report: a garbled 32-column screen; not reproduced). If it happens: js99er's **Log** tab, from `Load module` on, and the Options settings, and `md5sum` of the two files |  that the disk start works on the owner's js99er set-up as it does on a clean one |
 | L1 | the same disk and name under the Editor/Assembler cartridge's own option 5 (needs that cartridge) | the same line on row 12 | that the linked image is ordinary option 5 files, as the linker's notes assume |
 
 ## Module programs (1.32.0; nothing of it has run on a real machine)
@@ -138,6 +139,7 @@ The kernel has been run on 1M-or-smaller real cards by its ancestors (Press, The
 | S3 | note any tile that is wrong (a row or column of the wrong tile at the screen's right or bottom edge while moving) | none | that the strips written as the window moves arrive in time, with the video chip's own timing, which the simulator does not have |
 | A1 | `images/aim8.bin`: the turret in the middle fires every second or so at the ring | the ring drifts and bounces in the box; a bullet through its hollow middle is a miss; SHOTS and HITS on the top line | pixel-exact collision (`SPMPIX`), `FXATN2` and `FXPOL` on a real F18A's sprites |
 | G1 | the workbench (`images/workbench8.bin`): `E` on a long source, hold the down arrow until the text scrolls | the title bar's first four characters (`SAMS`) stay as they are | the GPU program touches no VRAM below `>0960` (1.38.1; before it, an F18A's workspace at 0 put its registers on the first four name table cells) |
+| G2 | the workbench (`images/workbench8.bin`, 1.38.2): `N`, then type `DSK1.HELLO/A99` slowly and with backspaces | only the name line changes as you type; the rest of the screen does not flash (1.38.2; before it every key redrew the whole screen) | the name prompt repaints one row |
 | A2 | `images/spritemotion8.bin` | eight balls bouncing off the walls and each other | the motion table, `SPMBOX`, `SPMHIT` and `SPMSWP` on real sprites |
 
 ## How to report
