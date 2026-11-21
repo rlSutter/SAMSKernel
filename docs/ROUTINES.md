@@ -589,3 +589,79 @@ copy the buffer (length byte and text) to the address in R7. Uses R3, R6, R7.  L
 ### `LNHADD` *(internal)*
 
 add the buffer to the history unless it is the same as the newest line there.  The ring: slot NEXT is written, NEXT moves on (wrapping at 50), the count grows to 50 and stays there.
+
+## Optional include: drawing on the bitmap layer (lib/bitmap.a99; COPY it into your module)
+
+### `BMINIT`
+
+describe a drawing.  R0 = the descriptor (32 bytes of your RAM), R1 = the VRAM address of its first pixel (a multiple of 64), R2 = the format, 2 or 4, R3 = the rows (1-255).  R0 = 0 ready; 1 the format is not 2 or 4; 2 the rows do not fit VRAM (0, or past >3FFF); 3 R1 is not a multiple of 64.  Nothing is written to VRAM.  Uses R0-R6.
+
+### `BMCLR`
+
+fill the whole drawing with one colour.  R0 = the descriptor, R1 = the colour.  Uses R0-R2, R7-R9 and VFILL's registers.
+
+### `BMPLOT`
+
+set one pixel.  R0 = the descriptor, R1 = x, R2 = y, R3 = the colour.  Draws nothing if (x,y) is outside the drawing.  Reads and writes the pixel's byte, so about 600 cycles.  Keeps R1-R3.  Uses R0, R4-R9, R12.
+
+### `BMPEEK`
+
+read one pixel.  R0 = the descriptor, R1 = x, R2 = y.  R0 = its colour, or >FFFF if (x,y) is outside the drawing.  Keeps R1-R3.  Uses R0, R4-R9, R12.
+
+### `BMHLIN`
+
+a horizontal line, both ends included.  R0 = the descriptor, R1 = x of one end, R2 = y, R3 = the colour, R4 = x of the other end (either order).  The parts of the line outside the drawing are cut off.  The whole bytes between the ends are written at once, so a long line costs about one VDP write a byte.  Uses R0-R9, R12 and VFILL's registers.
+
+### `BMLINE`
+
+a line from (x0,y0) to (x1,y1), both ends included (Bresenham: no gaps, no pixel twice).  R0 = the descriptor, R1 = x0, R2 = y0, R3 = the colour, R4 = x1, R5 = y1.  The parts outside the drawing are cut off.  A horizontal line is drawn by BMHLIN.  Uses R0-R9, R12 and VFILL's registers.
+
+### `BMRECT`
+
+a filled rectangle, the corners included.  R0 = the descriptor, R1 = x0, R2 = y0, R3 = the colour, R4 = x1, R5 = y1 (either corner first). The parts outside the drawing are cut off.  Each row is one BMHLIN.  Uses R0-R9, R12 and VFILL's registers.
+
+### `BQLOC` *(internal)*
+
+where is the pixel (R1,R2) of the descriptor R9?  R4 = the VRAM address of its byte (>FFFF if it is outside the drawing), R0 = how far left its bits are shifted in the byte (0-6), R6 = its mask before the shift (3 or 15).  Uses R0, R4-R8.
+
+### `BQPUT` *(internal)*
+
+set the pixel (R1,R2) to colour R3 of the descriptor R9, if it is in the drawing.  Keeps R1-R3 and R9.  Uses R0, R4-R8 and R12.  Called with BL, or jumped to (BMPLOT), from anything that has saved its own R11.
+
+## Optional include: DEFLATE decompression (lib/inflate.a99; COPY it into your module)
+
+### `INFLATE`
+
+unpack a raw DEFLATE stream.  R0 = the address of its first byte, R1 = where the output goes, R2 = the work area (ZIWSZ bytes of your RAM, at an even address), R3 = how many bytes the output may take.  Returns R0 = the bytes written, R1 = 0 if the whole stream was unpacked, else 1 a block of the reserved type, 2 a stored block whose length check fails, 3 data that is not valid DEFLATE (a bad code table or code), 4 the output is full (the data is longer than R3), 5 a match that reaches back before the output's start; R2 = the address after the last input byte used.  After an error R0 is what was written before it.  Uses R0-R9 and R12.
+
+### `ZIBN` *(internal)*
+
+take R0 bits (0-13), the first one the least significant.  Returns R0 = the value.  Leaf.  Uses R0-R2.
+
+### `ZIDEC` *(internal)*
+
+decode one symbol with the code whose table is at R2 (16 counts, then the symbols in code order).  Returns R0 = the symbol, or -1 if the bits are no code.  Leaf.  Uses R0, R1, R3-R6.
+
+### `ZICON` *(internal)*
+
+build the table of a code from its lengths.  R1 = the lengths (a byte each), R2 = how many, R3 = the table (16 counts, then the symbols), R12 = the work area.  Returns R0 = 0 for a complete code, below 0 for an over-subscribed one, above 0 for an incomplete one; R3 and R2 are kept. Uses R0-R6 and the stack.
+
+### `ZIBLD` *(internal)*
+
+ZICON, accepting a complete code and also an incomplete one when it is a single code of length 1.  Same registers.  R0 = 0 if the code is usable, else 3.
+
+### `ZISTO` *(internal)*
+
+a stored block.  R0 = 0, 2 or 4 as INFLATE's status.
+
+### `ZIFIX` *(internal)*
+
+a block with the fixed codes: build them, then ZICOD.
+
+### `ZIDYN` *(internal)*
+
+a block with its own codes: read them, build them, then ZICOD.
+
+### `ZICOD` *(internal)*
+
+the symbols of a block, with the codes built: literals are copied, a length and distance copy from the output, 256 ends the block.  R0 = 0, 3, 4 or 5 as INFLATE's status.

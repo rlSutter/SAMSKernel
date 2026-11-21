@@ -358,6 +358,19 @@ puts its data is overwritten by the next disk call (the same warning as for Grap
 so TXA's 6,144-byte bitmap at `>2800` overlaps the file service and has to be redrawn after every disk call (TXA's `PICRDW`). Either keep a picture to 5,632 bytes (for example
 128 x 88 fat pixels) or redraw it after file calls.
 
+**Drawing: `lib/bitmap.a99`** (1.39.0; about 870 bytes, an optional include: `COPY "bitmap.a99"` in a module, as for `picture.a99`). The layer is plain bytes in VRAM, so a program can draw with ordinary writes; the library does the pixel arithmetic. A **descriptor of 32 bytes** of the program's own RAM says where the drawing is. `BMINIT` fills it in (R0 = the descriptor, R1 = the VRAM address of the first pixel, a multiple of 64, R2 = the format, 2 or 4, R3 = the rows, 1-255) and returns R0 = 0, or 1 the format is neither, 2 the rows do not fit in VRAM, 3 the address is not a multiple of 64. Format 2 is 256 x rows pixels of colours 0-3; format 4 is 128 x rows pixels of colours 0-15 (a fat pixel is two screen columns wide). Coordinates are signed words from the top left pixel (0,0); anything outside the drawing is cut off, so a line may start or end off the layer.
+
+| Call | In (R0 is always the descriptor) | Does |
+| --- | --- | --- |
+| `BMCLR` | R1 = colour | fills the whole drawing |
+| `BMPLOT` | R1 = x, R2 = y, R3 = colour | one pixel (reads and writes its byte); keeps R1-R3 |
+| `BMPEEK` | R1 = x, R2 = y | R0 = the pixel's colour, or `>FFFF` outside the drawing |
+| `BMHLIN` | R1 = x, R2 = y, R3 = colour, R4 = the other x | a horizontal line, ends in either order; the whole bytes between the ends are one `VFILL`, so it costs about one VDP write per four pixels |
+| `BMLINE` | R1 = x0, R2 = y0, R3 = colour, R4 = x1, R5 = y1 | a line, both ends included, no gaps and no pixel twice (Bresenham) |
+| `BMRECT` | R1 = x0, R2 = y0, R3 = colour, R4 = x1, R5 = y1 | a filled rectangle, corners in either order |
+
+The library does not touch VR31-VR36 or the palette: show the drawing with `PICSHOW`'s registers, or `VREG` and `F18PAL` yourself, and keep it out of the file service's buffers (above: `>2000-35FF`, 88 rows, in Text 80). Test group `bitmap` compares every routine with a Python model of the layer's bytes on a VRAM full of noise (so a write outside the drawing shows as a difference): all alignments of a horizontal line, lines of every slope and in every direction, rectangles with corners off the layer, both formats, and the registers a caller may rely on. **The model is my reading of the layer's layout (four pixels a byte, the leftmost in the high bits), the same reading `picture.a99` uses; neither has been compared with a real F18A.**
+
 ## 11. Other registers (set them with VREG)
 
 | Register | Meaning |

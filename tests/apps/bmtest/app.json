@@ -1,0 +1,7 @@
+{
+  "name": "BITMAP TEST",
+  "min_pages": 128,
+  "modules": [
+    {"name": "bm", "source": "bm.a99"}
+  ]
+}

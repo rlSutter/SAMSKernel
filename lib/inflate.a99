@@ -1,0 +1,513 @@
+*======================================================================
+* inflate.a99 - a DEFLATE decompressor (RFC 1951), an optional include like
+* linein.a99: COPY "inflate.a99" into a module that unpacks data.  About
+* 1,330 bytes of code and tables; nothing in the kernel changes.
+*
+* DEFLATE is what zip, gzip, PNG and zlib use.  It packs most data well below
+* what the kernel's run-length format (tools/rlepack.py) manages: text, maps
+* and tile data often to a third.  Python makes it:
+*     c = zlib.compressobj(9, zlib.DEFLATED, -13); c.compress(d) + c.flush()
+* (-13: raw DEFLATE, no header, matches reach back at most 8,192 bytes, which
+* suits a buffer of one SAMS window pair.)  A zlib stream has a 2-byte header
+* and a 4-byte checksum round the raw data, a gzip file a 10-byte header and
+* an 8-byte trailer: pass the address after the header; the trailers are not
+* read or checked.
+*
+* It unpacks memory to memory, so both ends must be in the CPU's address space:
+* in your RAM or through SAMS windows >E000 and >F000 (MAPE, MAPF), up to 8K
+* each.  To fill VRAM, unpack into a window and VMBW it.  A match may reach
+* back only as far as the bytes this call has already written, never into
+* what was in the buffer before.  Input is read a byte at a time, never past
+* the end of a valid stream.
+*
+* It decodes a code one bit at a time, which keeps it small and needs no
+* large tables; the work area is 1,080 bytes.  The method is that of puff.c,
+* the small example in zlib's contrib/ directory (Mark Adler, zlib licence),
+* ported to the TMS9900.  In the simulator it takes about 8 instructions per
+* output byte on repeating text, 30 on tile data, and 70 to 170 on data that
+* barely compresses.  At the 50,000 to 100,000 instructions a second a TI
+* manages (an estimate, not measured on hardware) a 4K picture of tiles takes
+* 1 to 3 seconds.
+*======================================================================
+
+ZIWSZ  EQU  1080                the work area the caller supplies, in bytes
+
+* The work area (from its address, in R12 while INFLATE runs).
+ZIOUT  EQU  0                   output pointer
+ZISTR  EQU  2                   output start
+ZIREM  EQU  4                   room left in the output
+ZIFIN  EQU  6                   the block being read is the last one
+ZIIDX  EQU  8                   code lengths read so far (dynamic block)
+ZINL   EQU  10                  literal/length codes in a dynamic block
+ZIND   EQU  12                  distance codes in a dynamic block
+ZINC   EQU  14                  code-length codes in a dynamic block
+ZITMP  EQU  16                  literal/length plus distance codes
+ZILEN  EQU  18                  the length of the match being copied
+ZIDST  EQU  20                  its distance
+ZILCT  EQU  24                  literal/length code: 16 counts, 288 symbols
+ZIDCT  EQU  632                 distance code: 16 counts, 30 symbols
+ZILNS  EQU  728                 code lengths, a byte each (320)
+ZIOFS  EQU  1048                scratch for the code builder: 16 words
+
+* INFLATE - unpack a raw DEFLATE stream.  R0 = the address of its first byte,
+* R1 = where the output goes, R2 = the work area (ZIWSZ bytes of your RAM, at
+* an even address), R3 = how many bytes the output may take.  Returns R0 = the
+* bytes written, R1 = 0 if the whole stream was unpacked, else 1 a block of
+* the reserved type, 2 a stored block whose length check fails, 3 data that is
+* not valid DEFLATE (a bad code table or code), 4 the output is full (the
+* data is longer than R3), 5 a match that reaches back before the output's
+* start; R2 = the address after the last input byte used.  After an error R0
+* is what was written before it.  Uses R0-R9 and R12.
+INFLATE .enter
+       MOV  R0,R9               the input pointer
+       MOV  R2,R12              the work area
+       MOV  R1,@ZISTR(R12)
+       MOV  R1,@ZIOUT(R12)
+       MOV  R3,@ZIREM(R12)
+       CLR  R7                  no bits in hand (R8 = the byte, R7 = its bits)
+ZII1   LI   R0,1
+       BL   @ZIBN               BFINAL
+       MOV  R0,@ZIFIN(R12)
+       LI   R0,2
+       BL   @ZIBN               BTYPE
+       MOV  R0,R0
+       JEQ  ZII2
+       CI   R0,1
+       JEQ  ZII3
+       CI   R0,2
+       JEQ  ZII4
+       LI   R0,1                the reserved type
+       JMP  ZII8
+ZII2   BL   @ZISTO
+       JMP  ZII5
+ZII3   BL   @ZIFIX
+       JMP  ZII5
+ZII4   BL   @ZIDYN
+ZII5   MOV  R0,R0
+       JNE  ZII8
+       MOV  @ZIFIN(R12),R1
+       JEQ  ZII1                not the last block
+ZII8   MOV  R0,R1               the status
+       MOV  @ZIOUT(R12),R0
+       S    @ZISTR(R12),R0      the bytes written
+       MOV  R9,R2
+       .leave
+       RT
+
+*----------------------------------------------------------------------
+* The internals.  R9 = the input pointer, R8 = the byte being taken apart,
+* R7 = its bits left (0-8), R12 = the work area, throughout.
+*----------------------------------------------------------------------
+
+* ZIBN - take R0 bits (0-13), the first one the least significant.  Returns
+* R0 = the value.  Leaf.  Uses R0-R2.
+ZIBN   MOV  R0,R2
+       CLR  R0
+       LI   R1,1                the weight of the next bit
+       MOV  R2,R2
+       JEQ  ZIBN9
+ZIBN1  MOV  R7,R7
+       JNE  ZIBN2
+       MOVB *R9+,R8
+       SRL  R8,8
+       LI   R7,8
+ZIBN2  SRL  R8,1                the bit goes to the carry
+       JNC  ZIBN3
+       A    R1,R0
+ZIBN3  SLA  R1,1
+       DEC  R7
+       DEC  R2
+       JNE  ZIBN1
+ZIBN9  RT
+
+* ZIDEC - decode one symbol with the code whose table is at R2 (16 counts,
+* then the symbols in code order).  Returns R0 = the symbol, or -1 if the bits
+* are no code.  Leaf.  Uses R0, R1, R3-R6.
+ZIDEC  CLR  R4                  index of the first code of this length
+       CLR  R5                  the code so far
+       CLR  R6                  the first code of this length
+       LI   R3,2                twice the length
+ZID1   MOV  R7,R7
+       JNE  ZID2
+       MOVB *R9+,R8
+       SRL  R8,8
+       LI   R7,8
+ZID2   SRL  R8,1
+       JNC  ZID3
+       INC  R5
+ZID3   DEC  R7
+       MOV  R2,R1
+       A    R3,R1
+       MOV  *R1,R1              how many codes have this length
+       MOV  R5,R0
+       S    R1,R0
+       C    R0,R6               code - count < first?  then it is one of them
+       JLT  ZID4
+       A    R1,R4
+       A    R1,R6
+       SLA  R6,1
+       SLA  R5,1
+       INCT R3
+       CI   R3,30
+       JLE  ZID1
+       SETO R0                  no code is that long
+       RT
+ZID4   S    R6,R5               code - first
+       A    R4,R5               + index
+       SLA  R5,1
+       A    R2,R5
+       MOV  @32(R5),R0
+       RT
+
+* ZICON - build the table of a code from its lengths.  R1 = the lengths (a
+* byte each), R2 = how many, R3 = the table (16 counts, then the symbols), R12
+* = the work area.  Returns R0 = 0 for a complete code, below 0 for an
+* over-subscribed one, above 0 for an incomplete one; R3 and R2 are kept.
+* Uses R0-R6 and the stack.
+ZICON  MOV  R3,R4
+       LI   R5,16
+ZIK1   CLR  *R4+                clear the counts
+       DEC  R5
+       JNE  ZIK1
+       MOV  R1,R4
+       MOV  R2,R5
+ZIK2   MOVB *R4+,R0             count the lengths
+       SRL  R0,8
+       SLA  R0,1
+       A    R3,R0
+       INC  *R0
+       DEC  R5
+       JNE  ZIK2
+       MOV  *R3,R0
+       C    R0,R2
+       JNE  ZIK3
+       CLR  R0                  no codes at all
+       RT
+ZIK3   LI   R0,1                is the set of lengths possible?
+       LI   R5,1
+ZIK4   SLA  R0,1
+       MOV  R5,R4
+       SLA  R4,1
+       A    R3,R4
+       S    *R4,R0
+       JLT  ZIK9                over-subscribed: R0 < 0
+       INC  R5
+       CI   R5,15
+       JLE  ZIK4
+       .push R0                 the answer: what is left over
+       MOV  R12,R4              where each length's symbols start
+       AI   R4,ZIOFS+2
+       CLR  *R4+
+       MOV  R3,R0
+       INCT R0
+       CLR  R6
+       LI   R5,14
+ZIK5   A    *R0+,R6
+       MOV  R6,*R4+
+       DEC  R5
+       JNE  ZIK5
+       MOV  R12,R6
+       AI   R6,ZIOFS
+       CLR  R5
+ZIK6   MOVB *R1+,R0             put each symbol in its place
+       SRL  R0,8
+       JEQ  ZIK7
+       SLA  R0,1
+       A    R6,R0
+       MOV  *R0,R4
+       INC  *R0
+       SLA  R4,1
+       A    R3,R4
+       MOV  R5,@32(R4)
+ZIK7   INC  R5
+       C    R5,R2
+       JL   ZIK6
+       .pop R0
+ZIK9   RT
+
+* ZIBLD - ZICON, accepting a complete code and also an incomplete one when it
+* is a single code of length 1.  Same registers.  R0 = 0 if the code is
+* usable, else 3.
+ZIBLD  .enter
+       BL   @ZICON
+       MOV  R0,R0
+       JEQ  ZIB9
+       JLT  ZIB8
+       MOV  *R3,R1
+       A    @2(R3),R1
+       C    R1,R2
+       JNE  ZIB8
+       CLR  R0
+       JMP  ZIB9
+ZIB8   LI   R0,3
+ZIB9   .leave
+       RT
+
+* ZISTO - a stored block.  R0 = 0, 2 or 4 as INFLATE's status.
+ZISTO  CLR  R7                  the rest of the byte is dropped
+       CLR  R0
+       MOVB *R9+,R0
+       SWPB R0
+       CLR  R1
+       MOVB *R9+,R1
+       A    R1,R0               LEN
+       CLR  R1
+       MOVB *R9+,R1
+       SWPB R1
+       CLR  R2
+       MOVB *R9+,R2
+       A    R2,R1               NLEN
+       INV  R1
+       C    R1,R0
+       JNE  ZIS8
+       C    R0,@ZIREM(R12)
+       JH   ZIS9
+       S    R0,@ZIREM(R12)
+       MOV  @ZIOUT(R12),R2
+       MOV  R0,R0
+       JEQ  ZIS3
+ZIS2   MOVB *R9+,*R2+
+       DEC  R0
+       JNE  ZIS2
+ZIS3   MOV  R2,@ZIOUT(R12)
+       CLR  R0
+       RT
+ZIS8   LI   R0,2
+       RT
+ZIS9   LI   R0,4
+       RT
+
+* ZIFIX - a block with the fixed codes: build them, then ZICOD.
+ZIFIX  .enter
+       MOV  R12,R2
+       AI   R2,ZILNS
+       LI   R5,ZIFXT
+       LI   R4,5
+ZIF1   CLR  R0
+       MOVB *R5+,R0
+       SRL  R0,8                how many symbols
+       MOVB *R5+,R6             ... have this length
+ZIF2   MOVB R6,*R2+
+       DEC  R0
+       JNE  ZIF2
+       DEC  R4
+       JNE  ZIF1
+       MOV  R12,R1
+       AI   R1,ZILNS
+       LI   R2,288
+       MOV  R12,R3
+       AI   R3,ZILCT
+       BL   @ZICON
+       MOV  R12,R1
+       AI   R1,ZILNS+288
+       LI   R2,30
+       MOV  R12,R3
+       AI   R3,ZIDCT
+       BL   @ZICON
+       BL   @ZICOD
+       .leave
+       RT
+
+* ZIDYN - a block with its own codes: read them, build them, then ZICOD.
+ZIDYN  .enter
+       LI   R0,5
+       BL   @ZIBN
+       AI   R0,257
+       MOV  R0,@ZINL(R12)
+       CI   R0,286
+       JLE  ZIYA
+       B    @ZIY9
+ZIYA   LI   R0,5
+       BL   @ZIBN
+       INC  R0
+       MOV  R0,@ZIND(R12)
+       CI   R0,30
+       JLE  ZIYB
+       B    @ZIY9
+ZIYB   LI   R0,4
+       BL   @ZIBN
+       AI   R0,4
+       MOV  R0,@ZINC(R12)
+       MOV  R12,R4              the code-length code's lengths, in order
+       AI   R4,ZILNS
+       LI   R5,10
+ZIY1   CLR  *R4+
+       DEC  R5
+       JNE  ZIY1
+       CLR  R6
+ZIY2   LI   R0,3
+       BL   @ZIBN
+       CLR  R3
+       MOVB @ZIORD(R6),R3
+       SRL  R3,8
+       A    R12,R3
+       SWPB R0
+       MOVB R0,@ZILNS(R3)
+       INC  R6
+       C    R6,@ZINC(R12)
+       JL   ZIY2
+       MOV  R12,R1
+       AI   R1,ZILNS
+       LI   R2,19
+       MOV  R12,R3
+       AI   R3,ZILCT
+       BL   @ZICON
+       MOV  R0,R0
+       JNE  ZIY9
+       MOV  @ZINL(R12),R0
+       A    @ZIND(R12),R0
+       MOV  R0,@ZITMP(R12)
+       CLR  @ZIIDX(R12)
+ZIY3   C    @ZIIDX(R12),@ZITMP(R12)
+       JHE  ZIY5
+       MOV  R12,R2
+       AI   R2,ZILCT
+       BL   @ZIDEC
+       MOV  R0,R0
+       JLT  ZIY9
+       CI   R0,16
+       JHE  ZIY4
+       MOV  @ZIIDX(R12),R1      a length: store it
+       A    R12,R1
+       SWPB R0
+       MOVB R0,@ZILNS(R1)
+       INC  @ZIIDX(R12)
+       JMP  ZIY3
+ZIY4   MOV  R0,R3               16, 17 or 18: a run
+       CLR  R4
+       CI   R3,16
+       JNE  ZIY41
+       MOV  @ZIIDX(R12),R1      16: the length before it, 3-6 times
+       JEQ  ZIY9
+       A    R12,R1
+       DEC  R1
+       MOVB @ZILNS(R1),R4
+       LI   R0,2
+       LI   R5,3
+       JMP  ZIY44
+ZIY41  CI   R3,17
+       JNE  ZIY42
+       LI   R0,3                17: zeros, 3-10
+       LI   R5,3
+       JMP  ZIY44
+ZIY42  LI   R0,7                18: zeros, 11-138
+       LI   R5,11
+ZIY44  BL   @ZIBN
+       A    R0,R5
+       MOV  @ZIIDX(R12),R1
+       A    R5,R1
+       C    R1,@ZITMP(R12)
+       JH   ZIY9
+       MOV  @ZIIDX(R12),R2
+       A    R12,R2
+ZIY46  MOVB R4,@ZILNS(R2)
+       INC  R2
+       DEC  R5
+       JNE  ZIY46
+       MOV  R1,@ZIIDX(R12)
+       JMP  ZIY3
+ZIY5   MOVB @ZILNS+256(R12),R0  every block must be able to end
+       JEQ  ZIY9
+       MOV  R12,R1
+       AI   R1,ZILNS
+       MOV  @ZINL(R12),R2
+       MOV  R12,R3
+       AI   R3,ZILCT
+       BL   @ZIBLD
+       MOV  R0,R0
+       JNE  ZIY8
+       MOV  R12,R1
+       AI   R1,ZILNS
+       A    @ZINL(R12),R1
+       MOV  @ZIND(R12),R2
+       MOV  R12,R3
+       AI   R3,ZIDCT
+       BL   @ZIBLD
+       MOV  R0,R0
+       JNE  ZIY8
+       BL   @ZICOD
+       JMP  ZIY8
+ZIY9   LI   R0,3
+ZIY8   .leave
+       RT
+
+* ZICOD - the symbols of a block, with the codes built: literals are copied,
+* a length and distance copy from the output, 256 ends the block.  R0 = 0, 3,
+* 4 or 5 as INFLATE's status.
+ZICOD  .enter
+ZIC1   MOV  R12,R2
+       AI   R2,ZILCT
+       BL   @ZIDEC
+       MOV  R0,R0
+       JLT  ZIC90
+       CI   R0,256
+       JEQ  ZIC99
+       JH   ZIC3
+       MOV  @ZIREM(R12),R1      a literal
+       JEQ  ZIC91
+       DEC  @ZIREM(R12)
+       MOV  @ZIOUT(R12),R2
+       SWPB R0
+       MOVB R0,*R2+
+       MOV  R2,@ZIOUT(R12)
+       JMP  ZIC1
+ZIC3   AI   R0,-257             a length
+       CI   R0,29
+       JHE  ZIC90
+       MOV  R0,R3
+       MOVB @ZILEX(R3),R0
+       SRL  R0,8
+       BL   @ZIBN
+       SLA  R3,1
+       A    @ZILBS(R3),R0
+       MOV  R0,@ZILEN(R12)
+       MOV  R12,R2              ... and its distance
+       AI   R2,ZIDCT
+       BL   @ZIDEC
+       MOV  R0,R0
+       JLT  ZIC90
+       MOV  R0,R3
+       MOVB @ZIDEX(R3),R0
+       SRL  R0,8
+       BL   @ZIBN
+       SLA  R3,1
+       A    @ZIDBS(R3),R0
+       MOV  R0,@ZIDST(R12)
+       MOV  @ZIOUT(R12),R2
+       MOV  R2,R1
+       S    @ZISTR(R12),R1      the bytes written so far
+       C    R0,R1
+       JH   ZIC92               further back than the start
+       MOV  @ZILEN(R12),R0
+       C    R0,@ZIREM(R12)
+       JH   ZIC91
+       S    R0,@ZIREM(R12)
+       MOV  R2,R1
+       S    @ZIDST(R12),R1      where the copy comes from
+ZIC4   MOVB *R1+,*R2+
+       DEC  R0
+       JNE  ZIC4
+       MOV  R2,@ZIOUT(R12)
+       JMP  ZIC1
+ZIC99  CLR  R0
+       JMP  ZIC9
+ZIC90  LI   R0,3
+       JMP  ZIC9
+ZIC91  LI   R0,4
+       JMP  ZIC9
+ZIC92  LI   R0,5
+ZIC9   .leave
+       RT
+
+* The tables.
+ZIORD  BYTE 16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15
+ZILEX  BYTE 0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0
+ZIDEX  BYTE 0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12
+       BYTE 13,13
+ZIFXT  BYTE 144,8,112,9,24,7,8,8,30,5
+       EVEN
+ZILBS  DATA 3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31
+       DATA 35,43,51,59,67,83,99,115,131,163,195,227,258
+ZIDBS  DATA 1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193
+       DATA 257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289
+       DATA 16385,24577

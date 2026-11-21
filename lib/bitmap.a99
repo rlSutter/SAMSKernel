@@ -1,0 +1,395 @@
+*======================================================================
+* bitmap.a99 - pixels, lines and rectangles on the F18A's bitmap layer (an
+* optional include, like picture.a99: COPY "bitmap.a99" into a module that
+* draws).  About 870 bytes; nothing in the kernel changes.
+*
+* The layer (docs/VIDEO-MODES.md part 10) is a rectangle of pixels in VRAM,
+* four to a byte in both forms, a row always 64 bytes:
+*   format 2: 256 pixels a row, 2 bits a pixel, 4 colours (0-3)
+*   format 4: 128 pixels a row, 4 bits a pixel, 16 colours (0-15), each
+*             pixel two columns wide on the screen
+* The leftmost pixel of a byte is in its high bits.  These routines draw into
+* those bytes; they do not touch the layer's registers (VR31-VR36) or its
+* palette.  To show what is drawn, set the registers with VREG and the
+* palette with F18PAL, as PICSHOW does (picture.a99), or use PICSHOW's
+* BMLON and BMLOFF.
+*
+* THE DESCRIPTOR.  A drawing is described by 32 bytes of the program's own
+* RAM (APPRAM): BMINIT fills in the first ten and the other 22 are the
+* routines' work space.  Every routine takes the descriptor's address in R0,
+* so a program can keep several layers' worth of drawings apart.
+*
+* COORDINATES are signed words, x to the right and y down from the top left
+* pixel (0,0).  A pixel outside the drawing (x not 0 to width-1, y not 0 to
+* rows-1) is never drawn, so a line may start or end off the layer; keep
+* coordinates between -4096 and 4095 (BMLINE doubles an error term that
+* grows with them).  A colour is taken modulo the colours the format has.
+*
+* VRAM is read and written through the data port, so these routines assume
+* what the kernel does everywhere else: interrupts are masked (LIMI 0).
+* They keep R10 and up; R11 is the caller's, as for any BL.  Not re-entrant
+* (the descriptor holds the work space).  Needs the kernel's equates and
+* macros.a99.  The pixel routines talk to the VDP ports themselves, not
+* through VSBR and VSBW, so that they can keep R1-R3 for the line loops.
+*======================================================================
+
+* BMINIT - describe a drawing.  R0 = the descriptor (32 bytes of your RAM),
+* R1 = the VRAM address of its first pixel (a multiple of 64), R2 = the
+* format, 2 or 4, R3 = the rows (1-255).  R0 = 0 ready; 1 the format is not
+* 2 or 4; 2 the rows do not fit VRAM (0, or past >3FFF); 3 R1 is not a
+* multiple of 64.  Nothing is written to VRAM.  Uses R0-R6.
+BMINIT MOV  R0,R6
+       LI   R0,1
+       CI   R2,2
+       JEQ  BQI1
+       CI   R2,4
+       JNE  BQI9
+BQI1   LI   R0,3
+       MOV  R1,R4
+       ANDI R4,>003F
+       JNE  BQI9
+       LI   R0,2
+       MOV  R3,R4
+       JEQ  BQI9
+       CI   R3,255
+       JH   BQI9
+       SLA  R4,6
+       A    R1,R4
+       CI   R4,>4000
+       JH   BQI9
+       MOV  R1,*R6             +0  the VRAM address of row 0
+       MOV  R2,@2(R6)          +2  bits a pixel (the format)
+       LI   R4,256
+       LI   R5,3
+       CI   R2,4
+       JNE  BQI2
+       LI   R4,128
+       LI   R5,1
+BQI2   MOV  R4,@4(R6)          +4  pixels a row
+       MOV  R3,@6(R6)          +6  rows
+       MOV  R5,@8(R6)          +8  pixels a byte, less one
+       CLR  R0
+BQI9   RT
+
+* BMCLR - fill the whole drawing with one colour.  R0 = the descriptor,
+* R1 = the colour.  Uses R0-R2, R7-R9 and VFILL's registers.
+BMCLR  .enter
+       MOV  R0,R9
+       MOV  @2(R9),R8
+       CI   R8,4
+       JEQ  BQC4
+       ANDI R1,3               2 bits: copy them to all four pairs
+       MOV  R1,R7
+       SLA  R7,2
+       SOC  R7,R1
+       MOV  R1,R7
+       SLA  R7,4
+       SOC  R7,R1
+       JMP  BQC5
+BQC4   ANDI R1,>000F           4 bits: copy them to both halves
+       MOV  R1,R7
+       SLA  R7,4
+       SOC  R7,R1
+BQC5   SWPB R1                 the byte, in the high half for VFILL
+       MOV  @6(R9),R2
+       SLA  R2,6               rows x 64 bytes
+       MOV  *R9,R0
+       BL   @VFILL
+       .leave
+       RT
+
+* BMPLOT - set one pixel.  R0 = the descriptor, R1 = x, R2 = y, R3 = the
+* colour.  Draws nothing if (x,y) is outside the drawing.  Reads and writes
+* the pixel's byte, so about 600 cycles.  Keeps R1-R3.  Uses R0, R4-R9, R12.
+BMPLOT MOV  R0,R9
+       B    @BQPUT
+
+* BMPEEK - read one pixel.  R0 = the descriptor, R1 = x, R2 = y.  R0 = its
+* colour, or >FFFF if (x,y) is outside the drawing.  Keeps R1-R3.  Uses
+* R0, R4-R9, R12.
+BMPEEK MOV  R0,R9
+       MOV  R11,R12
+       BL   @BQLOC
+       CI   R4,>FFFF
+       JNE  BQK1
+       SETO R0
+       B    *R12
+BQK1   SWPB R4                 read address: low byte first
+       MOVB R4,@VDPWA
+       SWPB R4
+       MOVB R4,@VDPWA
+       MOVB @VDPRD,R7
+       SRL  R7,8               the byte, in the low half
+       MOV  R0,R0              (a shift of 0 would mean 16: BQLOC's R0 is
+       JEQ  BQK2               the count, so skip it then)
+       SRL  R7,0
+BQK2   MOV  R6,R5
+       INV  R5
+       SZC  R5,R7              keep the pixel's bits
+       MOV  R7,R0
+       B    *R12
+
+* BMHLIN - a horizontal line, both ends included.  R0 = the descriptor,
+* R1 = x of one end, R2 = y, R3 = the colour, R4 = x of the other end (either
+* order).  The parts of the line outside the drawing are cut off.  The whole
+* bytes between the ends are written at once, so a long line costs about one
+* VDP write a byte.  Uses R0-R9, R12 and VFILL's registers.
+BMHLIN .enter
+       MOV  R0,R9
+       C    R2,@6(R9)          the row: unsigned, so a negative y is out too
+       JHE  BQH9
+       C    R4,R1              put the ends in order
+       JGT  BQH1
+       JEQ  BQH1
+       MOV  R1,R5
+       MOV  R4,R1
+       MOV  R5,R4
+BQH1   CI   R4,0               all of it left of the drawing?
+       JLT  BQH9
+       C    R1,@4(R9)          or all of it right of the drawing?
+       JGT  BQH9
+       JEQ  BQH9
+       CI   R1,0               cut the left end at x = 0
+       JGT  BQH2
+       JEQ  BQH2
+       CLR  R1
+BQH2   MOV  @4(R9),R5          and the right end at x = width - 1
+       DEC  R5
+       C    R4,R5
+       JLT  BQH3
+       JEQ  BQH3
+       MOV  R5,R4
+BQH3   MOV  R4,@12(R9)         the right end, kept
+BQH4   C    R1,@12(R9)         single pixels until the byte boundary
+       JGT  BQH9
+       MOV  R1,R5
+       MOV  @8(R9),R6
+       INV  R6
+       SZC  R6,R5              x and the pixels-a-byte-less-one mask
+       JEQ  BQH5
+       BL   @BQPUT
+       INC  R1
+       JMP  BQH4
+BQH5   MOV  @12(R9),R5         how many whole bytes are left?
+       S    R1,R5
+       INC  R5                 pixels from x to the right end
+       MOV  @2(R9),R6
+       CI   R6,4
+       JEQ  BQH6
+       SRL  R5,2               4 pixels a byte
+       JMP  BQH7
+BQH6   SRL  R5,1               2 pixels a byte
+BQH7   JEQ  BQH8               none: just the last few pixels
+       .push R5                the bytes
+       .push R2                y, colour and x, which VFILL may not keep
+       .push R3
+       .push R1
+       MOV  R2,R0
+       SLA  R0,6
+       A    *R9,R0             the row's address
+       MOV  R1,R6
+       MOV  @2(R9),R8
+       MOV  R3,R7
+       CI   R8,4
+       JEQ  BQH7A
+       SRL  R6,2               2 bits a pixel: x / 4 bytes along
+       ANDI R7,3
+       MOV  R7,R1
+       SLA  R1,2
+       SOC  R1,R7
+       MOV  R7,R1
+       SLA  R1,4
+       SOC  R1,R7
+       JMP  BQH7B
+BQH7A  SRL  R6,1               4 bits a pixel: x / 2 bytes along
+       ANDI R7,>000F
+       MOV  R7,R1
+       SLA  R1,4
+       SOC  R1,R7
+BQH7B  A    R6,R0              the first whole byte
+       MOV  R7,R1
+       SWPB R1
+       MOV  @6(R10),R2         the bytes (pushed first of four)
+       BL   @VFILL
+       .pop R1
+       .pop R3
+       .pop R2
+       .pop R5                 the bytes
+       MOV  @2(R9),R6
+       CI   R6,4
+       JEQ  BQH7C
+       SLA  R5,2               back to pixels
+       JMP  BQH7D
+BQH7C  SLA  R5,1
+BQH7D  A    R5,R1              x is now the first pixel after the bytes
+BQH8   C    R1,@12(R9)         the last few pixels, one at a time
+       JGT  BQH9
+       BL   @BQPUT
+       INC  R1
+       JMP  BQH8
+BQH9   .leave
+       RT
+
+* BMLINE - a line from (x0,y0) to (x1,y1), both ends included (Bresenham:
+* no gaps, no pixel twice).  R0 = the descriptor, R1 = x0, R2 = y0, R3 = the
+* colour, R4 = x1, R5 = y1.  The parts outside the drawing are cut off.  A
+* horizontal line is drawn by BMHLIN.  Uses R0-R9, R12 and VFILL's registers.
+BMLINE C    R2,R5
+       JNE  BQL0
+       B    @BMHLIN            the same row: the fast way
+BQL0   .enter
+       MOV  R0,R9
+       MOV  R4,@12(R9)         x1
+       MOV  R5,@14(R9)         y1
+       LI   R7,1               dx = |x1 - x0|, sx = its sign
+       MOV  R4,R6
+       S    R1,R6
+       JLT  BQL1
+       JMP  BQL2
+BQL1   NEG  R6
+       LI   R7,-1
+BQL2   MOV  R6,@16(R9)         dx
+       MOV  R7,@22(R9)         sx
+       LI   R7,1               dy = -|y1 - y0|, sy = its sign
+       MOV  R5,R6
+       S    R2,R6
+       JLT  BQL3
+       NEG  R6
+       JMP  BQL4
+BQL3   LI   R7,-1
+BQL4   MOV  R6,@18(R9)         dy (not above 0)
+       MOV  R7,@24(R9)         sy
+       MOV  @16(R9),R6
+       A    @18(R9),R6
+       MOV  R6,@20(R9)         err = dx + dy
+BQL5   BL   @BQPUT             plot (x0,y0)
+       C    R1,@12(R9)         at the end?
+       JNE  BQL6
+       C    R2,@14(R9)
+       JEQ  BQL9
+BQL6   MOV  @20(R9),R6
+       A    R6,R6              e2 = 2 x err
+       C    R6,@18(R9)
+       JLT  BQL7               e2 < dy: no step in x
+       A    @18(R9),@20(R9)    err = err + dy
+       A    @22(R9),R1         x0 = x0 + sx
+BQL7   C    R6,@16(R9)
+       JGT  BQL8               e2 > dx: no step in y
+       A    @16(R9),@20(R9)    err = err + dx
+       A    @24(R9),R2         y0 = y0 + sy
+BQL8   JMP  BQL5
+BQL9   .leave
+       RT
+
+* BMRECT - a filled rectangle, the corners included.  R0 = the descriptor,
+* R1 = x0, R2 = y0, R3 = the colour, R4 = x1, R5 = y1 (either corner first).
+* The parts outside the drawing are cut off.  Each row is one BMHLIN.  Uses
+* R0-R9, R12 and VFILL's registers.
+BMRECT .enter
+       MOV  R0,R9
+       C    R5,R2              put the rows in order
+       JGT  BQR1
+       JEQ  BQR1
+       MOV  R2,R6
+       MOV  R5,R2
+       MOV  R6,R5
+BQR1   CI   R5,0               all of it above the drawing?
+       JLT  BQR9
+       C    R2,@6(R9)          or below it?
+       JGT  BQR9
+       JEQ  BQR9
+       CI   R2,0               cut the top at row 0
+       JGT  BQR2
+       JEQ  BQR2
+       CLR  R2
+BQR2   MOV  @6(R9),R6          and the bottom at the last row
+       DEC  R6
+       C    R5,R6
+       JLT  BQR3
+       JEQ  BQR3
+       MOV  R6,R5
+BQR3   MOV  R1,@26(R9)         x0
+       MOV  R4,@28(R9)         x1
+       MOV  R3,@30(R9)         the colour
+       MOV  R5,@24(R9)         the last row
+BQR4   MOV  R2,@22(R9)         this row
+       MOV  @26(R9),R1
+       MOV  @30(R9),R3
+       MOV  @28(R9),R4
+       MOV  R9,R0
+       BL   @BMHLIN
+       MOV  @22(R9),R2
+       INC  R2
+       C    R2,@24(R9)
+       JGT  BQR9
+       JMP  BQR4
+BQR9   .leave
+       RT
+
+*----------------------------------------------------------------------
+* The internals.
+*----------------------------------------------------------------------
+
+* BQLOC - where is the pixel (R1,R2) of the descriptor R9?  R4 = the VRAM
+* address of its byte (>FFFF if it is outside the drawing), R0 = how far left
+* its bits are shifted in the byte (0-6), R6 = its mask before the shift
+* (3 or 15).  Uses R0, R4-R8.
+BQLOC  C    R1,@4(R9)          x: unsigned, so a negative x is out too
+       JHE  BQLX
+       C    R2,@6(R9)
+       JHE  BQLX
+       MOV  R2,R4
+       SLA  R4,6               64 bytes a row
+       A    *R9,R4
+       MOV  R1,R5
+       LI   R8,6               the left shift of the first pixel, 2 bits
+       LI   R6,3
+       MOV  @2(R9),R7
+       CI   R7,4
+       JNE  BQL3A
+       LI   R8,4               ... or 4 bits
+       LI   R6,15
+       SLA  R5,2               the bit offset of x
+       JMP  BQL5A
+BQL3A  SLA  R5,1
+BQL5A  MOV  R5,R7
+       SRL  R7,3               the byte along the row
+       A    R7,R4
+       ANDI R5,7               the bit offset in the byte
+       S    R5,R8              shift = 8 - bits - offset
+       MOV  R8,R0
+       RT
+BQLX   SETO  R4
+       RT
+
+* BQPUT - set the pixel (R1,R2) to colour R3 of the descriptor R9, if it is
+* in the drawing.  Keeps R1-R3 and R9.  Uses R0, R4-R8 and R12.  Called with
+* BL, or jumped to (BMPLOT), from anything that has saved its own R11.
+BQPUT  MOV  R11,R12
+       BL   @BQLOC
+       CI   R4,>FFFF
+       JEQ  BQP9
+       MOV  R3,R5
+       MOV  R6,R7
+       INV  R7
+       SZC  R7,R5              the colour, cut to the pixel's width
+       MOV  R0,R0              a shift of 0 would mean 16: skip it
+       JEQ  BQP1
+       SLA  R5,0               the colour and the mask in place
+       SLA  R6,0
+BQP1   SWPB R4                 read the byte
+       MOVB R4,@VDPWA
+       SWPB R4
+       MOVB R4,@VDPWA
+       MOVB @VDPRD,R7
+       SRL  R7,8
+       SZC  R6,R7              clear the pixel's bits ...
+       SOC  R5,R7              ... and set the colour's
+       SWPB R7
+       ORI  R4,>4000           write it back
+       SWPB R4
+       MOVB R4,@VDPWA
+       SWPB R4
+       MOVB R4,@VDPWA
+       MOVB R7,@VDPWD
+BQP9   B    *R12

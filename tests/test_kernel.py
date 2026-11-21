@@ -3655,6 +3655,342 @@ def pixel():
     check([r[12], r[13], r[14], r[15]] == [0xC0DE, 0xD00D, 0xE00E, 0xF00F] and r[10] == m.rw(0x8314), 'SPMPIX leaves R10 (the stack pointer) and R12-R15 as it found them')
 
 
+def bitmap():
+    """lib/bitmap.a99: BMINIT, BMCLR, BMPLOT, BMPEEK, BMHLIN, BMLINE and BMRECT against a Python model of the bitmap layer's bytes (both formats: 2 bits a
+    pixel in 256 columns, 4 bits in 128), on a VRAM full of noise, so that a write outside the drawing, or a pixel in the wrong place, shows as a difference;
+    off-layer coordinates, ends in either order, every alignment of a horizontal line, lines of every slope; and what a caller may rely on (R1-R3 kept)."""
+    import asmharness, random
+    c = build('tests/apps/bmtest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'bmtest', 'kernel.equ'))
+    syms.update(asmharness.symbols(os.path.join(ROOT, 'build', 'bmtest', 'bm.equ')))
+    m = sim9900.Machine(c)
+    m.presses, m.toggles, end = sim9900.schedule([])
+    cpu = sim9900.CPU(m)
+    cpu.pc = m.rw(m.rw(0x6006) + 2)
+    while m.insns < 100 * sim9900.VSYNC_INSNS:
+        cpu.step()
+    n = 0
+    while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+        cpu.step(); n += 1
+    call = lambda name, **r: asmharness.call(m, cpu, syms[name], {int(k[1:]): v & 0xFFFF for k, v in r.items()})
+    D, BASE = syms['appram'], 0x2000
+    rnd = random.Random(99)
+
+    class Layer:
+        """what the layer holds: the model of the drawing"""
+        def __init__(s, fmt, rows):
+            s.fmt, s.rows, s.w = fmt, rows, 256 if fmt == 2 else 128
+            s.mask = 3 if fmt == 2 else 15
+        def put(s, vram, x, y, col):
+            if 0 <= x < s.w and 0 <= y < s.rows:
+                ppb = 8 // s.fmt
+                a = BASE + y * 64 + x // ppb
+                sh = 8 - s.fmt * (x % ppb + 1)
+                vram[a] = (vram[a] & ~(s.mask << sh) & 255) | ((col & s.mask) << sh)
+        def get(s, vram, x, y):
+            if not (0 <= x < s.w and 0 <= y < s.rows):
+                return 0xFFFF
+            ppb = 8 // s.fmt
+            return vram[BASE + y * 64 + x // ppb] >> (8 - s.fmt * (x % ppb + 1)) & s.mask
+        def hline(s, vram, x0, x1, y, col):
+            for x in range(max(min(x0, x1), -1), min(max(x0, x1), s.w) + 1):
+                s.put(vram, x, y, col)
+        def line(s, vram, x0, y0, x1, y1, col):
+            dx, dy = abs(x1 - x0), -abs(y1 - y0)
+            sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+            err = dx + dy
+            while True:
+                s.put(vram, x0, y0, col)
+                if x0 == x1 and y0 == y1:
+                    break
+                e2 = 2 * err
+                if e2 >= dy:
+                    err += dy; x0 += sx
+                if e2 <= dx:
+                    err += dx; y0 += sy
+        def rect(s, vram, x0, y0, x1, y1, col):
+            for y in range(max(min(y0, y1), -1), min(max(y0, y1), s.rows) + 1):
+                s.hline(vram, x0, x1, y, col)
+
+    def noise():
+        for a in range(0x1F00, 0x3A00):
+            m.vram[a] = rnd.getrandbits(8)
+    def setup(fmt, rows):
+        L = Layer(fmt, rows)
+        r = call('bminit', r0=D, r1=BASE, r2=fmt, r3=rows)
+        assert r[0] == 0, 'BMINIT said %d' % r[0]
+        return L
+    def same(want):
+        return bytes(m.vram[0x1F00:0x3A00]) == bytes(want[0x1F00:0x3A00])
+    def snap():
+        return bytearray(m.vram[:0x4000])
+
+    # BMINIT
+    st = lambda **k: call('bminit', **k)[0]
+    check([st(r0=D, r1=BASE, r2=2, r3=88), st(r0=D, r1=BASE, r2=4, r3=88), st(r0=D, r1=BASE, r2=3, r3=88), st(r0=D, r1=BASE, r2=0, r3=88),
+           st(r0=D, r1=BASE + 32, r2=2, r3=88), st(r0=D, r1=BASE, r2=2, r3=0), st(r0=D, r1=0x3F00, r2=2, r3=8), st(r0=D, r1=BASE, r2=4, r3=256), st(r0=D, r1=0x3FC0, r2=2, r3=1)]
+          == [0, 0, 1, 1, 3, 2, 2, 2, 0], 'BMINIT: formats 2 and 4 are accepted; any other format is 1; an address that is not a multiple of 64 is 3; no rows, rows that run past >3FFF, or more than 255 are 2; the last row of VRAM fits')
+    call('bminit', r0=D, r1=BASE, r2=4, r3=88)
+    check([m.rw(D + 2 * i) for i in range(5)] == [BASE, 4, 128, 88, 1], 'BMINIT leaves the descriptor as documented (base, bits, width, rows, pixels-a-byte less one): %s' % [m.rw(D + 2 * i) for i in range(5)])
+
+    for fmt, rows in ((2, 88), (4, 96), (2, 7), (4, 1)):
+        L = setup(fmt, rows)
+        w = L.w
+        # BMCLR
+        bad = None
+        for col in range(0, L.mask + 1):
+            noise(); want = snap()
+            for y in range(rows):
+                for x in range(w):
+                    L.put(want, x, y, col)
+            call('bmclr', r0=D, r1=col)
+            if not same(want) and bad is None:
+                bad = col
+        check(bad is None, 'format %d, %d rows: BMCLR with each of the %d colours fills exactly the drawing (and not a byte beside it)%s' % (fmt, rows, L.mask + 1, '' if bad is None else ': colour %d differs' % bad))
+        # BMPLOT / BMPEEK
+        noise(); want = snap(); bad = None; kept = True; N = 400
+        for i in range(N):
+            x = rnd.choice([rnd.randint(0, w - 1), rnd.randint(-6, w + 6), rnd.randint(-5000, 5000)])
+            y = rnd.choice([rnd.randint(0, rows - 1), rnd.randint(-6, rows + 6), rnd.randint(-5000, 5000)])
+            col = rnd.randint(0, 255)
+            r = call('bmplot', r0=D, r1=x, r2=y, r3=col)
+            kept = kept and r[1] == x & 0xFFFF and r[2] == y & 0xFFFF and r[3] == col
+            L.put(want, x, y, col)
+            if i % 40 == 39 and not same(want) and bad is None:
+                bad = (x, y, col)
+        check(bad is None and same(want), 'format %d, %d rows: BMPLOT, %d random pixels, a third of them outside the drawing (up to 5000 away), colours taken modulo %d, agree with the model%s' % (fmt, rows, N, L.mask + 1, '' if bad is None else ' (first difference after %s)' % (bad,)))
+        check(kept, 'BMPLOT keeps R1, R2 and R3')
+        ok = True
+        for i in range(300):
+            x = rnd.choice([rnd.randint(0, w - 1), rnd.randint(-4, w + 4)])
+            y = rnd.choice([rnd.randint(0, rows - 1), rnd.randint(-4, rows + 4)])
+            r = call('bmpeek', r0=D, r1=x, r2=y)
+            ok = ok and r[0] == L.get(want, x, y) and r[1] == x & 0xFFFF and r[2] == y & 0xFFFF
+        check(ok, 'BMPEEK reads back 300 pixels of that drawing, and gives >FFFF outside it; R1 and R2 kept')
+        # BMHLIN: every alignment of both ends, short and long
+        noise(); want = snap(); bad = None; cnt = 0
+        for x0 in list(range(-3, 10)) + [w - 9, w - 5, w - 4, w - 3, w - 2, w - 1, w, w + 2]:
+            for x1 in list(range(-3, 14)) + [w - 8, w - 3, w - 1, w + 5]:
+                y = rnd.randint(0, rows - 1)
+                col = rnd.randint(0, L.mask)
+                L.hline(want, x0, x1, y, col)
+                call('bmhlin', r0=D, r1=x0, r2=y, r3=col, r4=x1)
+                cnt += 1
+                if bad is None and not same(want):
+                    bad = (x0, x1, y, col)
+        check(bad is None, 'format %d: BMHLIN, %d lines with both ends at every alignment near each edge, in either order, partly or wholly outside%s' % (fmt, cnt, '' if bad is None else ': first difference at %s' % (bad,)))
+        noise(); want = snap(); bad = None
+        for i in range(60):
+            x0, x1 = rnd.randint(-300, w + 300), rnd.randint(-300, w + 300)
+            y = rnd.choice([rnd.randint(0, rows - 1), rnd.randint(-3, rows + 3)])
+            col = rnd.randint(0, 255)
+            L.hline(want, x0, x1, y, col)
+            call('bmhlin', r0=D, r1=x0, r2=y, r3=col, r4=x1)
+            if bad is None and not same(want):
+                bad = (x0, x1, y, col)
+        check(bad is None, 'format %d: BMHLIN, 60 random long lines (ends up to 300 outside, rows up to 3 outside)%s' % (fmt, '' if bad is None else ': first difference at %s' % (bad,)))
+        # BMLINE against the model
+        noise(); want = snap(); bad = None
+        for i in range(120):
+            x0, y0 = rnd.randint(-20, w + 20), rnd.randint(-20, rows + 20)
+            x1, y1 = rnd.randint(-20, w + 20), rnd.randint(-20, rows + 20)
+            if i % 12 == 0:
+                x1 = x0
+            if i % 12 == 1:
+                y1 = y0
+            if i % 12 == 2:
+                x1, y1 = x0 + rnd.randint(-40, 40), y0
+                y1 = y0 + (x1 - x0) * rnd.choice([-1, 1])
+            col = rnd.randint(0, 255)
+            L.line(want, x0, y0, x1, y1, col)
+            call('bmline', r0=D, r1=x0, r2=y0, r3=col, r4=x1, r5=y1)
+            if bad is None and not same(want):
+                bad = (x0, y0, x1, y1, col)
+        check(bad is None, 'format %d: BMLINE, 120 random lines (ends up to 20 outside; vertical, horizontal and 45-degree ones among them) agree with the model, pixel for pixel%s' % (fmt, '' if bad is None else ': first difference at %s' % (bad,)))
+        # BMLINE by its own properties, read back from VRAM: both ends set, max(dx,dy)+1 pixels, each next to the last
+        bad = None
+        for i in range(60):
+            x0, y0 = rnd.randint(0, w - 1), rnd.randint(0, rows - 1)
+            x1, y1 = rnd.randint(0, w - 1), rnd.randint(0, rows - 1)
+            call('bmclr', r0=D, r1=0)
+            call('bmline', r0=D, r1=x0, r2=y0, r3=L.mask, r4=x1, r5=y1)
+            pts = [(x, y) for y in range(rows) for x in range(w) if L.get(m.vram, x, y) == L.mask]
+            want_n = max(abs(x1 - x0), abs(y1 - y0)) + 1
+            ends = (x0, y0) in pts and (x1, y1) in pts
+            def touches(p):
+                return sum(1 for q in pts if q != p and abs(q[0] - p[0]) <= 1 and abs(q[1] - p[1]) <= 1)
+            linked = all(touches(p) >= (1 if (p == (x0, y0) or p == (x1, y1)) else 2) for p in pts) if len(pts) > 1 else True
+            if not (len(pts) == want_n and ends and linked) and bad is None:
+                bad = (x0, y0, x1, y1, len(pts), want_n)
+        check(bad is None, 'format %d: BMLINE read back from VRAM on a cleared drawing: both ends set, max(dx,dy)+1 pixels, each touching its neighbours, for 60 random lines%s' % (fmt, '' if bad is None else ': %s' % (bad,)))
+        # BMRECT
+        noise(); want = snap(); bad = None
+        for i in range(40):
+            x0, x1 = rnd.randint(-10, w + 10), rnd.randint(-10, w + 10)
+            y0, y1 = rnd.randint(-10, rows + 10), rnd.randint(-10, rows + 10)
+            col = rnd.randint(0, 255)
+            L.rect(want, x0, y0, x1, y1, col)
+            call('bmrect', r0=D, r1=x0, r2=y0, r3=col, r4=x1, r5=y1)
+            if bad is None and not same(want):
+                bad = (x0, y0, x1, y1, col)
+        check(bad is None, 'format %d: BMRECT, 40 random rectangles (corners in either order, up to 10 outside) agree with the model%s' % (fmt, '' if bad is None else ': first difference at %s' % (bad,)))
+
+def inflate():
+    """lib/inflate.a99: INFLATE against Python's zlib (raw DEFLATE streams): stored, fixed-code and dynamic-code blocks, several blocks in a stream, runs
+    (distance 1), the longest match (258), text, noise, every compression level and strategy, the end of the input reached exactly, the output limit (a stream
+    that is one byte too long stops with status 4 and writes nothing past the limit), the work area and stack as they were, and the errors: the reserved block
+    type, a stored block's length check, an incomplete code set, a symbol that does not exist, a match reaching back before the start; plus the tables of
+    lengths and distances checked against RFC 1951."""
+    import asmharness, random, zlib, struct
+    c = build('tests/apps/inftest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'inftest', 'kernel.equ'))
+    syms.update(asmharness.symbols(os.path.join(ROOT, 'build', 'inftest', 'inf.equ')))
+    m = sim9900.Machine(c)
+    m.presses, m.toggles, end = sim9900.schedule([])
+    cpu = sim9900.CPU(m)
+    cpu.pc = m.rw(m.rw(0x6006) + 2)
+    while m.insns < 100 * sim9900.VSYNC_INSNS:
+        cpu.step()
+    n = 0
+    while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+        cpu.step(); n += 1
+    rnd = random.Random(7)
+    W, IN, OUT = 0x2400, 0x2900, 0xE000            # work area, the stream (to >3EFF), the output window
+    ZIWSZ = 1080
+    def rawz(d, level=9, wbits=-13, strategy=zlib.Z_DEFAULT_STRATEGY, flush=None):
+        co = zlib.compressobj(level, zlib.DEFLATED, wbits, 9, strategy)
+        if flush is None:
+            return co.compress(d) + co.flush()
+        out = b''
+        for i in range(0, len(d), flush):
+            out += co.compress(d[i:i + flush]) + co.flush(zlib.Z_SYNC_FLUSH)
+        return out + co.flush()
+    def run(stream, cap=8192):
+        for i in range(ZIWSZ):
+            m.wb(W + i, rnd.randint(0, 255))
+        top = min(cap + 32, 0x2000)
+        for i in range(top):
+            m.wb(OUT + i, 0xA5 ^ (i & 0x3F))
+        for i, b in enumerate(stream):
+            m.wb(IN + i, b)
+        sp = cpu.reg(10)
+        i0 = m.insns
+        r = asmharness.call(m, cpu, syms['inflate'], {0: IN, 1: OUT, 2: W, 3: cap, 10: sp}, limit=80_000_000)
+        got = bytes(m.rb(OUT + i) for i in range(r[0]))
+        past = all(m.rb(OUT + i) == (0xA5 ^ (i & 0x3F)) for i in range(cap, top))
+        return r, got, past, m.insns - i0, sp
+    def ok(name, data, **kw):
+        s = rawz(data, **kw)
+        r, got, past, ins, sp = run(s)
+        good = r[1] == 0 and got == data and r[0] == len(data) and r[2] == IN + len(s) and past and r[10] == sp
+        check(good, '%s: %d bytes -> %d, unpacked (status %d, %d out, input end %+d, %d insns)%s' % (
+            name, len(data), len(s), r[1], r[0], r[2] - IN - len(s), ins, '' if good or got == data else ', output differs'))
+        return ins
+    text = (b'The quick brown fox jumps over the lazy dog. ' * 3 + b'Pack my box with five dozen liquor jugs. ') * 30
+    noise = bytes(rnd.randint(0, 255) for _ in range(3000))
+    tiles = bytes((i * 7 + (i >> 4)) & 0xFF if i % 5 else 0 for i in range(4096))
+    ok('empty stream', b'')
+    ok('one byte', b'Z')
+    ok('a run (distance 1)', b'\x00' * 2000)
+    ok('the longest match, 258', b'abcdefgh' * 200)
+    ok('text', text)
+    ok('noise, level 9 (a stored block)', noise)
+    ok('noise, level 0 (stored)', noise, level=0)
+    ok('tile-like data', tiles)
+    ok('fixed codes only', text[:900], strategy=zlib.Z_FIXED)
+    ok('Huffman only (no matches)', text[:900], strategy=zlib.Z_HUFFMAN_ONLY)
+    ok('run-length strategy', tiles[:1500], strategy=zlib.Z_RLE)
+    for lv in (1, 6):
+        ok('text, level %d' % lv, text, level=lv)
+    ok('several blocks (sync flush every 700 bytes)', text + noise[:500] + tiles[:800], flush=700)
+    ok('a window of 8,192 bytes of mixed data', (noise[:1500] + text[:2500] + tiles[:2500] + noise[1500:2200]), wbits=-13)
+    ins = ok('a full 8K buffer', (text + tiles + b'xyz' * 300)[:8192])
+    # the output limit
+    d = (text + tiles)[:3000]
+    s = rawz(d)
+    r, got, past, _, _ = run(s, cap=len(d))
+    check(r[1] == 0 and got == d and past, 'the limit equal to the data: unpacked (status %d)' % r[1])
+    for cap in (len(d) - 1, len(d) // 2, 0):
+        r, got, past, _, _ = run(s, cap=cap)
+        check(r[1] == 4 and r[0] <= cap and got == d[:r[0]] and past, 'a limit of %d for %d bytes: status 4, %d written, the start correct, nothing past the limit' % (cap, len(d), r[0]))
+    s0 = rawz(noise, level=0)
+    r, got, past, _, _ = run(s0, cap=len(noise) - 1)
+    check(r[1] == 4 and past, 'a stored block that does not fit: status 4 (%d)' % r[1])
+    # the errors, from bits written by hand
+    class Bits:
+        def __init__(s): s.v, s.n = 0, 0
+        def put(s, val, k):                       # k bits, first one least significant (the header fields, extra bits)
+            s.v |= val << s.n; s.n += k
+        def code(s, val, k):                      # a Huffman code, its first bit the most significant
+            for i in range(k - 1, -1, -1):
+                s.put((val >> i) & 1, 1)
+        def lit(s, b):                            # fixed codes
+            if b < 144: s.code(0x30 + b, 8)
+            elif b < 256: s.code(0x190 + b - 144, 9)
+            elif b < 280: s.code(b - 256, 7)
+            else: s.code(0xC0 + b - 280, 8)
+        def bytes(s): return (s.v).to_bytes((s.n + 7) // 8, 'little')
+    def err(name, stream, want):
+        r, got, past, _, sp = run(stream)
+        check(r[1] == want and r[10] == sp, '%s: status %d (wanted %d)' % (name, r[1], want))
+        return r, got
+    err('reserved block type', bytes([0x07]), 1)
+    err('stored block, length check fails', bytes([0x01, 5, 0, 5, 0, 1, 2, 3, 4, 5]), 2)
+    r, got = err('stored block, short and good', bytes([0x01, 3, 0, 0xFC, 0xFF, 7, 8, 9]), 0)
+    check(got == bytes([7, 8, 9]) and r[2] == IN + 8, 'a stored block of 3 bytes read right (%r)' % got)
+    b = Bits(); b.put(1, 1); b.put(2, 2); b.put(0, 5); b.put(0, 5); b.put(0, 4)
+    for L in (1, 0, 0, 0): b.put(L, 3)
+    err('dynamic block whose code-length code is incomplete', b.bytes() + b'\0' * 4, 3)
+    b = Bits(); b.put(1, 1); b.put(2, 2); b.put(0, 5); b.put(0, 5); b.put(0, 4)
+    for L in (1, 1, 1, 0): b.put(L, 3)
+    err('dynamic block whose code-length code is over-subscribed', b.bytes() + b'\0' * 4, 3)
+    def dyn(L, emit=True):                         # a dynamic block: 'a' and the end of block get codes of length L, one distance code of length 1
+        b = Bits(); b.put(1, 1); b.put(2, 2); b.put(0, 5); b.put(0, 5); b.put(14, 4)
+        cl = {18: 2, 0: 2, 2: 2, 1: 2}             # code-length code: 0 -> 00, 1 -> 01, 2 -> 10, 18 -> 11
+        for sym in (16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1):
+            b.put(cl.get(sym, 0), 3)
+        cc = {0: 0, 1: 1, 2: 2, 18: 3}
+        def sy(x): b.code(cc[x], 2)
+        sy(18); b.put(97 - 11, 7)                  # symbols 0-96: no code
+        sy(L)                                      # 97
+        sy(18); b.put(138 - 11, 7); sy(18); b.put(20 - 11, 7)    # 98-255
+        sy(L)                                      # 256
+        sy(1)                                      # the one distance code
+        b.code(0, L); b.code(1, L)                 # 'a', then the end of block
+        return b.bytes() + b'\0' * 4
+    r, got = err('dynamic block, two codes of length 1 (complete), one distance code', dyn(1), 0)
+    check(got == b'a' and r[2] == IN + len(dyn(1)) - 4, 'it gives "a" and stops at the right byte (%r, input end %+d)' % (got, r[2] - IN - len(dyn(1)) + 4))
+    err('dynamic block whose literal/length code is incomplete (two codes of length 2)', dyn(2), 3)
+    b = Bits(); b.put(1, 1); b.put(2, 2); b.put(0, 5); b.put(0, 5); b.put(14, 4)
+    for sym in (16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1):
+        b.put({18: 2, 0: 2, 2: 2, 1: 2}.get(sym, 0), 3)
+    b.code(3, 2); b.put(97 - 11, 7); b.code(1, 2); b.code(3, 2); b.put(138 - 11, 7); b.code(3, 2); b.put(21 - 11, 7)
+    b.code(1, 2)
+    r, got = err('dynamic block whose end-of-block symbol has no code', b.bytes() + b'\0' * 40, 3)
+    check(got == b'', 'it stops at the table, before any output (%d written)' % len(got))
+    b = Bits(); b.put(1, 1); b.put(2, 2); b.put(31, 5)
+    err('dynamic block with 288 literal/length codes', b.bytes() + b'\0' * 8, 3)
+    b = Bits(); b.put(1, 1); b.put(1, 2); b.lit(97); b.lit(257); b.code(1, 5)      # 'a', then length 3 at distance 2
+    err('a match reaching before the start', b.bytes() + b'\0' * 4, 5)
+    b = Bits(); b.put(1, 1); b.put(1, 2); b.lit(97); b.lit(257); b.code(30, 5)     # distance code 30 does not exist
+    err('a distance code that does not exist', b.bytes() + b'\0' * 4, 3)
+    b = Bits(); b.put(1, 1); b.put(1, 2); b.lit(97); b.lit(286)
+    err('a length code that does not exist (286)', b.bytes() + b'\0' * 4, 3)
+    b = Bits(); b.put(1, 1); b.put(1, 2); b.lit(97); b.lit(257); b.code(0, 5); b.lit(256)   # distance 1: 'aaaa'
+    r, got = err('a hand-made fixed block, distance 1', b.bytes() + b'\0' * 4, 0)
+    check(got == b'aaaa', 'it gives "aaaa" (%r)' % got)
+    # the tables, from the assembled image
+    mem = lambda a, k, w=1: [m.rb(a + i) for i in range(k)] if w == 1 else [m.rw(a + 2 * i) for i in range(k)]
+    LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+    LE = [0] * 8 + [1] * 4 + [2] * 4 + [3] * 4 + [4] * 4 + [5] * 4 + [0]
+    DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+    DE = [0] * 4 + [i for i in range(1, 14) for _ in (0, 1)]
+    check(mem(syms['zilbs'], 29, 2) == LB and mem(syms['zilex'], 29) == LE, 'length bases and extra bits match RFC 1951')
+    check(mem(syms['zidbs'], 30, 2) == DB and mem(syms['zidex'], 30) == DE, 'distance bases and extra bits match RFC 1951')
+    check(mem(syms['ziord'], 19) == [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15], 'code-length code order matches RFC 1951')
+    check(DB[-1] + (1 << DE[-1]) - 1 == 32768, 'the distance table reaches the full 32,768-byte window')
+    print('  (text: %d instructions for 8,192 bytes out = %d per byte)' % (ins, ins // 8192))
+
 def scroll():
     """lib/scroll.a99: the scrolling tile map on layer 2.  A random map (100 x 60 tiles of random patterns and colours) is scrolled by SCRINI,
     SCRTO and SCRBY in the three shapes of ring (64 x 48, 64 x 24, 32 x 48) and the picture the project's F18A renderer (js99er's rules) draws
@@ -4187,7 +4523,7 @@ def gpuws():
               'the GPU program moves its 80 bytes and leaves VRAM >0000-0007 alone, with the GPU workspace at >%04X (VRAM now %s)' % (wp, bytes(m.vram[0:8]).hex()))
 
 
-GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
+GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('bitmap', bitmap), ('inflate', inflate), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
           ('files', files), ('browser', browser), ('modes', modes), ('modesquit', modes_quit), ('music', music), ('rom', rom), ('realdsr', realdsr)]
 
 if __name__ == '__main__':

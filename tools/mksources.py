@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import skdisk
 
 RENAMES = {'amsinit': 'amsini', 'databank': 'databk', 'modules': 'module', 'kresident': 'kres', 'dskboot': 'dskbt', 'picture': 'pictur', 'modstub': 'modstb'}
+NOTHERE = ('bitmap', 'inflate')          # lib/ includes that do not fit: the disk had 54 sectors free and they need about 120
 NOTES = """SOURCES - the SAMS Kernel's sources, to read and edit on the TI.
 
 Every file is DIS/VAR 80.  Open one in the workbench: N, the name, then E.
@@ -40,6 +41,10 @@ LINEIN/A99 (lib/linein.a99) is the optional line editor.  HELLO/A99 and
 FRONT/A99 (the editor example's front module) are two programs for the
 workbench's disk.
 
+NOT HERE: lib/bitmap.a99 and lib/inflate.a99 (the optional drawing and DEFLATE
+includes): the disk has no room for them (they need about 120 sectors and it
+has 54 free after the rest).  Copy them from the repository.
+
 NOT HERE: APPCFG/A99, APPNAME/A99 and APPMSG/A99.  The build writes them for
 each application from its app.json.  So the kernel cannot be assembled on the
 TI from this disk yet.  What else stands in the way: the TI assembler's output
@@ -55,7 +60,7 @@ def build(out):
     """Write the disk image to OUT; returns {disk name: text} of every file on it."""
     tmp = tempfile.mkdtemp()
     names, files = {}, []
-    srcs = (sorted(glob.glob(os.path.join(ROOT, 'kernel', '*.a99'))) + sorted(glob.glob(os.path.join(ROOT, 'lib', '*.a99'))) +
+    srcs = (sorted(glob.glob(os.path.join(ROOT, 'kernel', '*.a99'))) + [f for f in sorted(glob.glob(os.path.join(ROOT, 'lib', '*.a99'))) if os.path.basename(f)[:-4] not in NOTHERE] +
             sorted(glob.glob(os.path.join(ROOT, 'gen', '*.a99'))) +
             [os.path.join(ROOT, 'examples', 'hello', 'hello.a99'), os.path.join(ROOT, 'examples', 'editor', 'front.a99')])
     for f in srcs:

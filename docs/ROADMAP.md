@@ -1,6 +1,6 @@
 # Roadmap and decisions
 
-Where the SAMS Kernel project stands after 1.38.4, so that the repository says it and not only the change log.
+Where the SAMS Kernel project stands after 1.39.0, so that the repository says it and not only the change log.
 
 ## Decisions (the owner's, 2 November 2026)
 
@@ -16,6 +16,7 @@ Where the SAMS Kernel project stands after 1.38.4, so that the repository says i
 Sprite motion (`"motion": true`: `SPMINI`, `SPMPUT`, `SPMVEL`, 1.32.0), module programs (`"modprog": true`, 1.32.0), the option 5 runner and a cartridge menu with two programs (`"ea5": true`, 1.31.0), pictures on the bitmap layer (`skpic.py`, `lib/picture.a99`: `PICSHOW`, `BMLON`, `BMLOFF`, 1.30.0), sound effects over the song (`SFXPLAY`, `"sfx": true`, 1.30.0), code in application RAM (`"appram_code"`, 1.26.0), the disk start and `PRUN` (1.25.0), `.mape`/`.mapf`/`.mapd`, `FLOAD`/`FSAVE`, `LINEIN` to 159 characters and the scrolling field, single-page modules and window `>D000`, common code at `>D000`,
 the frame hook, the break flag, the float-safe scratchpad, the faster pool and `PALLOCA`, `lib/float.a99` (`FPCALL`), the cycle model (`tools/cycles.py`).
 
+- **Done in 1.39.0**: `lib/bitmap.a99` (pixels, lines and rectangles on the bitmap layer) and `lib/inflate.a99` (DEFLATE). **Still to do, from the comparison with libti99**: the speech synthesizer and the RS232 and PIO ports (both need a chip model in the simulator first, or they would be untested), a small `printf`, reading GROM, `atoi`.
 - **Done in 1.36.0-1.38.3** (details in CHANGES.md): the workbench's loading and saving progress (1.36.0); finding the SAMS card by what it does (1.37.0); the disk browser and the workbench catalog listing up to 127 files (1.37.2); `tools/obj2ea5.py` (1.38.0); the GPU program without registers (1.38.1); workbench screen fixes (1.38.2, 1.38.3). 1.38.4 fixes `MODCALL`, which overwrote `R5`.
 - **Done in 1.35.0**: `lib/scroll.a99` (scrolling tile maps on the F18A's second layer), `examples/scroll`, `tools/sktiles.py` (Tiled map and PNG tile sheet to data). **Then**: the PC tool that links Editor/Assembler object files, built in 1.38.0 as `tools/obj2ea5.py` (an option 5 image, docs/OBJ2EA5.md). **Still to do**: the on-TI option 3 loader and the on-TI tile editor.
 - **Done in 1.34.0**: `lib/fixed.a99` (8.8 fixed-point: multiply, divide, sine, cosine, polar to velocity, arctangent, square roots) and `lib/spmpix.a99` (`SPMPIX`, pixel-exact sprite overlap). **Next, in the owner's accepted order (the scroll engine and the object linker are since built: 1.35.0, 1.38.0)**: a scroll engine on the F18A's second tile layer with a PC map converter; a PC tool that links Editor/Assembler object files into a memory image; later, an on-TI option 3 object loader and an on-TI tile editor (both large; the loader's KSCAN, GPLLNK and XMLLNK need the console's GPL state and cannot be tested in the simulator).

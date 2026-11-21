@@ -70,7 +70,7 @@ Files that other documents name "with the outputs" or "a release output" (`RELEA
 
 ## The sources on a TI disk
 
-`python3 tools/mksources.py sources.dsk` makes a 360K disk (`SOURCES`) of the kernel's sources, `lib/`, the generated font and key table
+`python3 tools/mksources.py sources.dsk` makes a 360K disk (`SOURCES`) of the kernel's sources, `lib/` (all but `bitmap.a99` and `inflate.a99`, which do not fit), the generated font and key table
 and two example programs, to read and edit on the TI; seven file names are shortened to fit a TI disk (its `SRCNOTES` file lists them).
 The kernel cannot be assembled on the TI from it yet.
 
@@ -85,6 +85,8 @@ Code that is not worth the kernel's last kilobyte but that many programs want: `
 | `lib/fixed.a99` | 8.8 fixed-point arithmetic: multiply, divide, sine, cosine, polar to velocity, arctangent, square roots; about 400 bytes; example `examples/aim` |
 | `lib/float.a99` | `FPCALL`: call the console ROM's floating-point routines by their XML code |
 | `lib/picture.a99` | pictures on the F18A's bitmap layer, from records `tools/skpic.py` makes from a PNG or a TI Artist picture |
+| `lib/bitmap.a99` | `BMINIT`, `BMPLOT`, `BMLINE`, `BMRECT` and friends: pixels, lines and filled rectangles on the F18A's bitmap layer (both formats, clipped); about 870 bytes |
+| `lib/inflate.a99` | `INFLATE`: unpack raw DEFLATE data (zip, gzip, PNG, zlib) memory to memory; about 1,330 bytes |
 | `lib/scroll.a99` | a scrolling tile map on the F18A's second tile layer; about 1,000 bytes; example `examples/scroll` |
 | `lib/spmpix.a99` | `SPMPIX`: do two sprites touch, pixel for pixel; about 330 bytes; needs `"motion": true`; example `examples/aim` |
 
@@ -115,7 +117,7 @@ python3 tests/test_kernel.py common modules    only the groups you name
 TI_CONSOLE_ROM=/path/to/console-rom TIFDC_ROM=/path/to/disk-controller-rom python3 tests/test_kernel.py rom realdsr
 ```
 
-The 71 groups: sources, dbg, sams16, tipi, hfdccru, linein, resident, poolmax, trim, textonly, fastmap, fileprog, poolscan, slotd, common, cycles, ea5, diskboot, prun, arcode, txm, exprcheck, sfx, pic, ea5run, modprog, motion, float, fixed, pixel, scroll, sktiles, progress, obj2ea5, gpuws, js99er, jsgeneric, fplayout, framehook, brkflag, editorapp, sourcesdisk, jumpcheck, fileapi, dsdd, dsddworkbench, editorpages, reversi, reversiti, joystick, files2, native, nativemods, nativedisk, tiprograms, workbench, workbenchfull, boot, refusal, sams4m, ram, keys, quit, modules, files, browser, modes, modesquit, music, rom, realdsr.
+The 73 groups: sources, dbg, sams16, tipi, hfdccru, linein, resident, poolmax, trim, textonly, fastmap, fileprog, poolscan, slotd, common, cycles, ea5, diskboot, prun, arcode, txm, exprcheck, sfx, pic, ea5run, modprog, motion, float, fixed, pixel, bitmap, inflate, scroll, sktiles, progress, obj2ea5, gpuws, js99er, jsgeneric, fplayout, framehook, brkflag, editorapp, sourcesdisk, jumpcheck, fileapi, dsdd, dsddworkbench, editorpages, reversi, reversiti, joystick, files2, native, nativemods, nativedisk, tiprograms, workbench, workbenchfull, boot, refusal, sams4m, ram, keys, quit, modules, files, browser, modes, modesquit, music, rom, realdsr.
 
 The tests run the examples in `tools/sim9900.py`, a headless TMS9900 + F18A + SAMS + keyboard + stand-in disk simulator. With `TI_CONSOLE_ROM` set to your
 own copy of the 8K console ROM (a raw dump, or an EA5 image), it runs TI's real interrupt routine; with `TIFDC_ROM` set to the 8K disk controller ROM (the two 4K EPROM images joined, low half first) the file service and the
@@ -123,9 +125,9 @@ disk browser run against TI's own DSR on a WD1771 and a disk image (`tools/tifdc
 
 ## Status
 
-Version 1.38.4. All test groups pass in the simulator, including with TI's real console interrupt routine and TI's real disk controller DSR (both from your own
+Version 1.39.0. All test groups pass in the simulator, including with TI's real console interrupt routine and TI's real disk controller DSR (both from your own
 ROM images). **It has not been run on a real TI-99/4A.** The parts it shares with Press and The Lantern Coast have (paging, the keyboard, the F18A text screen, files through the disk controller); everything
 else is new since: the module system, the page pool, every other F18A mode, the music player, joysticks, several open files, cards above 1M, the workbench. js99er with a 16M SAMS has run the kernel (it found the QUIT bug fixed in 1.3.1). Run `examples/diag` and press
 CTRL T on the first real machine, then work through [docs/HARDWARE-CHECKLIST.md](docs/HARDWARE-CHECKLIST.md), whose first table records what the owner has reported so far (mostly from js99er).
 
-MIT License, (c) 2026 Rebecca Sutter. Code from the owner's other projects (TXA, Press) that is taken into this tree is MIT too, and each such file says so.
+MIT License, (c) 2026 Rebecca Sutter. Code from the owner's other projects (TXA, Press) that is taken into this tree is MIT too, and each such file says so. `lib/inflate.a99` follows the algorithm of `puff.c` from zlib's `contrib/` (Mark Adler, zlib licence), ported to the TMS9900.

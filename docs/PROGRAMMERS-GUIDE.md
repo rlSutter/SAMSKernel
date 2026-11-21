@@ -660,6 +660,39 @@ Each uses R0-R9 and keeps R10 and up. **The video map**: the name table, with th
 
 **How it is tested**: group `scroll` builds a random 100 x 60 map, scrolls it in all three shapes of ring through random walks and jumps, checks every tile of the window in the name table and the registers against a model of the ring, and compares the picture the project's F18A renderer draws (js99er's rules) with the picture drawn straight from the map, pixel for pixel; the same for the example walking by itself right, down, left and up. Two deliberate faults (the window never swapping to the lower page, a strip one column early) and two in the writers were each caught. **It has not been seen on a real F18A**: `images/scroll8.bin` is the cartridge to look at (checklist S1-S3).
 
+### Drawing on the bitmap layer (`lib/bitmap.a99`)
+
+`BMINIT`, `BMCLR`, `BMPLOT`, `BMPEEK`, `BMHLIN`, `BMLINE` and `BMRECT` draw pixels, lines and filled rectangles on the F18A's bitmap layer, in either format (4 colours, or 16 fat pixels), clipped to the layer. About 870 bytes, an optional include (`COPY "bitmap.a99"` in a module); a 32-byte descriptor of your RAM says where the drawing is. The calls and the descriptor are in VIDEO-MODES part 10, the registers in ROUTINES. A typical start, with the layer at `>2000` over Text 80:
+
+```
+       LI   R0,DESC            32 bytes of APPRAM
+       LI   R1,>2000
+       LI   R2,2               4 colours
+       LI   R3,88
+       BL   @BMINIT            R0 = 0
+       LI   R0,DESC
+       LI   R1,10              x0
+       LI   R2,10              y0
+       LI   R3,3               colour
+       LI   R4,200             x1
+       LI   R5,60              y1
+       BL   @BMLINE
+```
+
+Switch the layer on with the same registers as `PICSHOW` (VR31-VR36) and load its palette entries with `F18PAL`; the library only draws. Tested against a model in the simulator (group `bitmap`), not on a real F18A.
+
+### Unpacking compressed data (`lib/inflate.a99`)
+
+`INFLATE` unpacks raw DEFLATE data (the compression of zip, gzip, PNG and zlib), memory to memory: stored, fixed-code and dynamic-code blocks, any number of them. About 1,330 bytes, an optional include. DEFLATE usually packs text, maps and tile data to well under what `tools/rlepack.py`'s run-length format does, at the price of speed: in the simulator about 8 instructions per output byte on repeating text, 30 on tile data and 70 to 170 on data that barely compresses (a TI runs perhaps 50,000 to 100,000 instructions a second; that figure is my estimate, not a measurement). Make the data on the PC:
+
+```
+import zlib
+c = zlib.compressobj(9, zlib.DEFLATED, -13)       # raw, matches at most 8,192 back
+packed = c.compress(data) + c.flush()
+```
+
+`-13` keeps every match inside an 8K buffer, which is what one SAMS window pair (`>E000-FFFF`) holds. Call it with R0 = the packed data, R1 = where the output goes, R2 = a 1,080-byte work area (`ZIWSZ`) of your RAM at an even address, R3 = the most it may write: it returns R0 = the bytes written, R1 = 0 or a status (1 reserved block type, 2 a stored block's length check failed, 3 not valid DEFLATE, 4 the output limit was reached, 5 a match reaching back before the start of this call's output), R2 = the address after the last input byte. It reads the input a byte at a time and never past a valid stream's end, so the packed data may sit in a window you map before the call. To fill VRAM, unpack into a window and `VMBW` it. The zlib and gzip wrappers (a 2- or 10-byte header, a checksum) are not read: pass the address after the header. Test group `inflate` checks it against Python's `zlib` on text, noise, tile data, every level and strategy, streams of several blocks, the output limit, and hand-made streams for each error.
+
 ### Maps and tiles from the PC (`tools/sktiles.py`)
 
 `tools/sktiles.py --map world.csv --tiles sheet.png --out build/world` turns what the PC makes into the data the scroller shows: a **map** from Tiled (mapeditor.org; CSV, or a TMX file's CSV layer, `--layer NAME` to pick one, `--subtract 1` because Tiled counts from 1 and keeps 0 for empty), and a **tile sheet** (a PNG of 8 x 8 tiles; a pixel darker than half grey is set, `--invert` flips it; `--first N` numbers the sheet from N). It writes `build/world-map.a99` (the label, the bytes a row at a time and the equates for the width and height), `build/world-tiles.a99` (8 bytes a tile, and with `--colors 4:3,9:5,...` the classic colour table's 32 bytes) and, with `--bin`, the raw map. A tile number that does not fit a byte is refused. Tested in group `sktiles` (9 checks). `examples/scroll/mkmap.py` makes the example's world the same way, procedurally.

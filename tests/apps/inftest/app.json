@@ -1,0 +1,7 @@
+{
+  "name": "INFLATE TEST",
+  "min_pages": 128,
+  "modules": [
+    {"name": "inf", "source": "inf.a99"}
+  ]
+}
