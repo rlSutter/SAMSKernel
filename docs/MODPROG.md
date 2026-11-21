@@ -1,6 +1,6 @@
 # Module programs: a kernel module on a disk, run by a cartridge that has the kernel
 
-Status: **built and tested in the simulator** (1.32.0, 5 November 2026); **not run on real hardware** (docs/HARDWARE-CHECKLIST.md, steps M1 to M3).
+Status: **built and tested in the simulator** (1.32.0, 5 November 2026); **run in js99er** (RUN PROGRAM FILE found the card, loaded and ran a program, 3-7 November; see the table at the top of docs/HARDWARE-CHECKLIST.md); **not reported on a real TI** (steps M1 to M3).
 
 ## What it is for
 
@@ -10,16 +10,18 @@ machine checks; the program is **one file of 134 bytes plus the module** (the he
 
 ## Using it
 
-**The host** is any cartridge built with `"modprog": true` in its `app.json` (it implies `"ea5"`, the cartridge's RUN PROGRAM FILE entry; the workbench cartridge has both). Its kernel's identity, the **build ID**, is printed
+**Routes.** Building the host and the program is **[PC]** (Python 3, xdt99, `skbuild.py`, `skmodprog.py`). Running the program is **[TI]** (or js99er): the host cartridge's RUN PROGRAM FILE, with no PC. The program's own code is **[PC or TI]** assembly.
+
+**The host [PC]** is any cartridge built with `"modprog": true` in its `app.json` (it implies `"ea5"`, the cartridge's RUN PROGRAM FILE entry; the workbench cartridge has both). Its kernel's identity, the **build ID**, is printed
 by the build (`kernel build ID E8A7222C: ...`).
 
-**The program** is a module, written like any module (the header at `>C000`: INIT, TICK, REDRAW and a flags word; `COPY "kernel.equ"`), built against the host's `kernel.equ`:
+**The program [PC]** is a module, written like any module (the header at `>C000`: INIT, TICK, REDRAW and a flags word; `COPY "kernel.equ"`), built against the host's `kernel.equ`:
 
     python3 tools/skmodprog.py guest.a99 --target build/workbench -o GUEST [--title "MY GUEST"]
     python3 tools/skmodprog.py guest.a99 --target build/workbench --disk guest.dsk          # a single-density disk with the program on it
 
 `--target` is the host's build directory (or its `kernel.equ`; each release ships `images/workbench.kernel.equ`). The tool assembles the module with the host's names, refuses one larger than the host takes
-(`MODMAX`: 8,192 bytes, or 4,096 if the host has common code at `>D000`), and writes the file. To run it: the host cartridge, **RUN PROGRAM FILE**, `DSK1.GUEST`. `examples/modprog/guest.a99` is a small one (a frame counter that ticks every frame, a count of the keys typed, the keys echoed, FCTN = quits: enough to see that it is alive and using the kernel);
+(`MODMAX`: 8,192 bytes, or 4,096 if the host has common code at `>D000`), and writes the file. To run it **[TI]**: the host cartridge, **RUN PROGRAM FILE**, `DSK1.GUEST`. `examples/modprog/guest.a99` is a small one (a frame counter that ticks every frame, a count of the keys typed, the keys echoed, FCTN = quits: enough to see that it is alive and using the kernel);
 `images/modprog-demo.dsk` has it built for the released workbench cartridge.
 
 ## What happens

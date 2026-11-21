@@ -2,9 +2,10 @@
 * pager.a99 - AMS / SAMS page manager (from The Lantern Coast)
 *
 * Windows are numbered by address nibble: window 2 = >2000, window >E
-* = >E000.  The fixed kernel windows >A->D are mapped once at boot and
-* never touched again.  Slot A = windows 2,3; slot B = windows >E,>F;
-* slot C = windows >C,>D.
+* = >E000.  The kernel's own windows, >A and >B (its code), are mapped once
+* at boot and never touched again; windows >C and >D (slot C) are remapped
+* by the kernel at every module switch or call.  Slot A = windows 2,3; slot
+* B = windows >E,>F; slot C = windows >C,>D.
 *
 * Rule: code that calls MAPPG/PAGEA/PAGEB/PAGEC must not itself live in
 * the window it is remapping.  Module code (slot C) may page slot B; only
@@ -34,7 +35,7 @@
 * The kernel divides the memory map into SLOTS of two windows.  Slot A
 * (windows 2 and 3, >2000-3FFF) is the kernel's data and your APPRAM, and the
 * stack: it is mapped once and never changed.  Slot C (>C000-DFFF) holds the
-* module that is running.  Slot B (>E000-FFFF) is the one windows a program is
+* module that is running.  Slot B (>E000-FFFF) holds the windows a program is
 * free to point at any page it likes.  Windows A and B (>A000-BFFF) hold the
 * kernel's code.  The rest is the console's.
 *

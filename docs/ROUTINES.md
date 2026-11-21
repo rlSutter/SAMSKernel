@@ -314,7 +314,7 @@ the prompt at R1 (length-prefixed) at position R0, attribute R2, then wait for a
 
 ### `MODCALL`
 
-call entry R1 (the ADDRESS of a word in a module's entry table: >C000 + 2 * the entry's number) of the module in pages R0/R0+1, then map the calling module back.  R0 returns from the call; the other registers are whatever the called routine left, so pass arguments in R2-R9 or in memory.  Calls nest.  A module may not call another's routines directly (they are not mapped): use this.  The .callmod macro (macros.a99) loads R0 and R1 for you.  Uses everything the called routine does.
+call entry R1 (the ADDRESS of a word in a module's entry table: >C000 + 2 * the entry's number) of the module in pages R0/R0+1, then map the calling module back.  R0 returns from the call.  Mapping the module in and the caller back changes R1-R4 (R7 is reserved too), so pass arguments and take extra results in R5, R6, R8 and R9, which MODCALL leaves as the called routine leaves them, or in memory.  Calls nest.  A module may not call another's routines directly (they are not mapped): use this.  The .callmod macro (macros.a99) loads R0 and R1 for you.  Uses everything the called routine does.
 
 ### `GOMOD`
 

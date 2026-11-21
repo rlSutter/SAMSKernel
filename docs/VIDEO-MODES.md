@@ -248,7 +248,7 @@ bounce: after each step a sprite that is past an edge **and still going out** is
 sprites outside the range keep wrapping. Keep the box more than a sprite's speed away from 0 and 255. **`SPMHIT`** (R0, R1 = two sprites, R2 = their size in dots; answer R0 = 1 or 0) says whether they overlap: both their Y and their X are less than that far apart, the screen's wrap taken into account (Y 252 and 3 are 7 apart); a sprite number
 the table does not hold gives 0. **`SPMSWP`** (R0, R1) exchanges two sprites' velocities, what two equal balls do in a head-on meeting: call it when `SPMHIT` first says they have met (`examples/motion`: eight balls, `SPMBOX` for the walls, `SPMHIT` and `SPMSWP` for each of the 28 pairs, with a flag per pair so that a meeting swaps once). `SPMHIT` tests
 squares by their corners, not pixels; for the shapes, `lib/spmpix.a99`'s `SPMPIX` compares the patterns pixel for pixel (PROGRAMMERS-GUIDE.md), and `lib/fixed.a99` has sines, directions and square roots for aiming and speeds. The F18A's own coincidence flag is not offered: the kernel reads the video status every frame and clears it.
-Test group `motion` (17 checks), in the simulator only.
+Test group `motion` (17 checks), in the simulator. The owner reported the sprite-motion example working on 6-7 November 2026 (`docs/HARDWARE-CHECKLIST.md` says where it ran: it does not).
 
 Sprite **patterns** are at `SPTAB` (`GM2SPT` in Graphics II): 8 bytes an 8 x 8 pattern, and a 16 x 16 sprite is four patterns in the order top-left, bottom-left, top-right, bottom-right. The kernel
 spaces the extra planes of enhanced colour sprites `>200` apart (VR29), so each plane holds 64 patterns of 8 x 8, and the colour of a sprite pixel with

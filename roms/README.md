@@ -1,5 +1,7 @@
 # roms/
 
+This file describes the ROMs of the **public release**: five files, none of them TI's. The private bundle with the ROMs adds three more (`js99er_myarc_fdc.bin`, `tifdc_dsr.bin`, `ti-console-roms_1.ea5`) and says so in `../ROMS.md`; they are other people's firmware and are not for publication.
+
 | File | Size | SHA-256 | What |
 | --- | --- | --- | --- |
 | `cf7a+.bin` | 8,192 bytes | `4696dbc973eac2bc97eabd27e01152f17acebbd905a8da2451b1f626f09eadce` | the CF7+ DSR ROM: the device service routines of the CF7+ / nanoPEB compact-flash disk system |
@@ -44,7 +46,7 @@ The DSR first tries single density, and the model answers 'record not found' whe
 **Where they came from, and what you may do with them.** You supplied them on 30 October 2026 as `ti99_ccdcc.zip`, `ti99_ddcc1.zip` and `ti99_hfdc.zip`; the
 archives say nothing about their authors or licence. They are the firmware of commercial cards (CorComp, Myarc) whose makers are no longer
 trading; whether they may be redistributed I do not know, and **the MIT licence of this project covers the kernel's own code, not these files**. They
-are here at your request so that the tests run out of the box. If a rights holder objects, delete the four files: the tests that use them
+are here at your request so that the tests run out of the box. If a rights holder objects, delete the five files: the tests that use them
 skip themselves when they are absent (`CCFDC_U3`, `CCFDC_U4` and `MYFDC_ROM` may name copies kept elsewhere), and nothing else depends on them.
 
 ## Decision (2 November 2026)

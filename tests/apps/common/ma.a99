@@ -11,6 +11,10 @@ VMG    EQU  APPRAM+2            the word CMAGIC
 VMB    EQU  APPRAM+4            what mb's entry 4 returned: 300
 VAF    EQU  APPRAM+6            CADD(10,20) after the call: 30
 VCD    EQU  APPRAM+8            CURCD after the call
+VR5    EQU  APPRAM+12           R5 after the call: >5555 + 1 from mb
+VR6    EQU  APPRAM+14           R6 after the call: untouched
+VR8    EQU  APPRAM+16           R8 after the call: mb's extra result
+VR9    EQU  APPRAM+18           R9 after the call: untouched
 
        AORG >C000
        DATA INIT,TICK,INIT,0
@@ -31,8 +35,16 @@ TICK   .enter
        JMP  T9
 T1     CI   R0,'M'*256
        JNE  T9
+       LI   R5,>5555
+       LI   R6,>6666
+       LI   R8,>8888
+       LI   R9,>9999
        .callmod PG_MB,4
        MOV  R0,@VMB
+       MOV  R5,@VR5
+       MOV  R6,@VR6
+       MOV  R8,@VR8
+       MOV  R9,@VR9
        LI   R0,10
        LI   R1,20
        BL   @CADD

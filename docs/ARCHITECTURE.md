@@ -53,6 +53,7 @@ The image is padded to a power-of-two number of banks (at least four).
 
 ```
 KMAIN  VSYNC            wait for the frame (interrupts on inside, off outside)
+       KFRAME           step the song, the sprite motion table and the program's frame hook
        KPOLL            scan the keyboard, buffer a code on a new press or a repeat
        KEYGET           R0 = the next code or 0
        call TICK        the module's entry at >C002
@@ -68,9 +69,9 @@ check after the new module's `INIT` lets an `INIT` switch or quit at once.
 **Switching** records the outgoing module in `PREVPG`, maps the new one with `PAGEC`, calls its `INIT` with
 `R0 = PREVPG` and `R1 = GOARG`, and goes back to `KCHK`.
 
-**`MODCALL`** (a call, not a switch) pushes the running module's first page (`CURCC`), maps the target module, calls the routine at the entry's address,
-saves its `R0` in `MCRET`, maps the caller back from the pushed page and returns `R0`. The mapping uses `R0-R3`, `R7`, `R12`, so
-extra arguments and results travel in `R5`, `R6`, `R8`, `R9` or in memory.
+**`MODCALL`** (a call, not a switch) pushes the running module's first page (`CURCC`) and what window `>D000` holds (`CURCD`), maps the target module, calls the routine at the entry's address,
+saves its `R0` in `MCRET`, maps the caller's two windows back from the pushed pages and returns `R0`. The mapping uses `R0-R3` and `R12`, and `MODCALL` keeps the `>D000` page in `R4` while it maps `>C000` back (`R7` is reserved too), so
+extra arguments and results travel in `R5`, `R6`, `R8`, `R9`, which `MODCALL` does not touch (before 1.38.4 it overwrote `R5` on the way out), or in memory.
 
 ## 5. SAMS paging
 
@@ -79,7 +80,7 @@ and hides them again: the even byte is the page's low 8 bits and the odd byte bi
 `CURA2 CURA3` (slot A), `CURBE CURBF` (slot B) and `CURCC CURCD` (slot C), at `>21E0-21EB`; `PAGEA`, `PAGEB`, `PAGEC`, `MAPE`, `MAPF` and `SETPB` keep them in step. Two different pages in
 slot B are allowed (`MAPE` and `MAPF` each set one window); `PAGEB` sets a consecutive pair; `GETPB` returns the two pages slot B holds (R0, R1) and `SETPB` puts two pages back (R0, R1), independently
 (the Press ancestor restored by remapping a consecutive pair from the first page, which is wrong when the halves differ). **The page pool's bitmap** is 512 bytes at `>BE00` in the kernel's own pages (a bit for each of
-4,096 pages); with `"pool_max_pages"` in `app.json` it is pages/8 bytes at the top of those pages (`POOLBM`, `POOLMX`, `POOLWD` in `appcfg.a99`). The build refuses a kernel that grows into it (at most 7,680 bytes by default; it is 6,636).
+4,096 pages); with `"pool_max_pages"` in `app.json` it is pages/8 bytes at the top of those pages (`POOLBM`, `POOLMX`, `POOLWD` in `appcfg.a99`). The build refuses a kernel that grows into it (at most 7,680 bytes by default; it is 6,906).
 
 ## 6. Memory maps
 
@@ -167,7 +168,7 @@ power-up routine once (`>4004` list; `FDPWR` remembers), then calls the device r
 
 ## 9. Exit
 
-`KEXIT`: silence the sound chip; wait until all keyboard columns read up, at most 60 frames; `F18OFF` (VR49, VR50, VR51, VR15, palette 0-15);
+`KEXIT`: silence the sound chip; wait until all keyboard columns read up, at most 60 frames; `F18OFF` (every register `VMODE` and `VREG` can change, from the `OFFREG` table: VR10, VR11, VR19, VR24-VR31, VR48-VR51 and VR15, then palette 0-15);
 SAMS mapping off (`SBZ 1`, `SBZ 0`); select cartridge bank 0 (so the console finds the program's header); `BLWP @>0000`. The code runs from
 `>A000`, which stays in its own window when mapping is off (identity), so the switch is safe.
 

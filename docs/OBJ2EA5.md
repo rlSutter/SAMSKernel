@@ -6,6 +6,8 @@ RUN") that carry their own routines, and for anyone who assembles with the TI As
 
 ## Using it
 
+**[PC]** (a Python tool; the object files come from the TI Assembler or xas99). Running the result is **[TI]**: RUN PROGRAM FILE or Editor/Assembler option 5, `DSK1.PROG`.
+
     python3 tools/obj2ea5.py prog.obj --disk prog.dsk --name PROG            a disk with PROG, PROH, ...
     python3 tools/obj2ea5.py main.obj lib.obj -o build/PROG                   raw image files, named as E/A names them
     python3 tools/obj2ea5.py --from-disk old.dsk MAINO LIBO --disk new.dsk --name MAIN

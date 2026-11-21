@@ -17,10 +17,12 @@ INIT   .enter
        .leave
        RT
 TICK   RT
-* entry 4: CADD(100,200) = 300
+* entry 4: CADD(100,200) = 300; R5 (an argument) +1; an extra result in R8
 B4     .enter
        LI   R0,100
        LI   R1,200
        BL   @CADD
+       AI   R5,1
+       LI   R8,>1234
        .leave
        RT

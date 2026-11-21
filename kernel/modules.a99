@@ -39,12 +39,13 @@
 * and writes PG_<NAME> equates for each module into kernel.equ.
 * MODCALL - call entry R1 (the ADDRESS of a word in a module's entry
 * table: >C000 + 2 * the entry's number) of the module in pages R0/R0+1,
-* then map the calling module back.  R0 returns from the call; the other
-* registers are whatever the called routine left, so pass arguments in
-* R2-R9 or in memory.  Calls nest.  A module may not call another's
-* routines directly (they are not mapped): use this.  The .callmod macro
-* (macros.a99) loads R0 and R1 for you.  Uses everything the called
-* routine does.
+* then map the calling module back.  R0 returns from the call.  Mapping the
+* module in and the caller back changes R1-R4 (R7 is reserved too), so pass
+* arguments and take extra results in R5, R6, R8 and R9, which MODCALL leaves
+* as the called routine leaves them, or in memory.  Calls nest.  A module may
+* not call another's routines directly (they are not mapped): use this.  The
+* .callmod macro (macros.a99) loads R0 and R1 for you.  Uses everything the
+* called routine does.
 MODCALL .enter
        MOV  @CURCC,R2          the calling module's first page ...
        .push R2                ... and what window >D000 holds, kept: each
@@ -56,10 +57,10 @@ MODCALL .enter
        MOV  *R1,R1             its entry: the routine's address
        BL   *R1                call it
        MOV  R0,@MCRET          its result, kept
-       .pop R5                 the caller's >D000
-       .pop R0                 and its >C000, back
-       BL   @MAPC
-       MOV  R5,R0
+       .pop R4                 the caller's >D000 (R4, not R5: the mapping
+       .pop R0                 changes R0-R4, and R5-R9 belong to the call)
+       BL   @MAPC              and its >C000, back
+       MOV  R4,R0
        BL   @MAPD
        MOV  @MCRET,R0          the result
        .leave

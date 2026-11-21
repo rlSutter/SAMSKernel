@@ -1,6 +1,6 @@
 # Starting the kernel from disk, and `PRUN`
 
-Status: **built and tested in the simulator** (1.25.0, 3 November 2026); **not run on real hardware**. The owner decided a disk-started kernel is in scope (`docs/ROADMAP.md`).
+Status: **built and tested in the simulator** (1.25.0, 3 November 2026); **run in js99er** from 3 November (the owner's results are in the table at the top of `docs/HARDWARE-CHECKLIST.md`); **not reported on a real TI**. The owner decided a disk-started kernel is in scope (`docs/ROADMAP.md`).
 
 ## What it is for
 
@@ -8,9 +8,13 @@ A kernel application was a cartridge: a FinalGROM image whose bank 0 checks the 
 that *builds* programs (TXA's workbench, the kernel's own) could not hand the result to a user as something to run. A **disk start** lets a kernel application be a disk: Editor/Assembler option 5,
 `DSK1.HELLO`. **`PRUN`** lets a running kernel application replace itself with another disk-started one, which is what a workbench's "run the game" needs.
 
-**Starting it.** A kernel disk program starts like any option 5 program: with the Editor/Assembler cartridge, option 5 and `DSK1.HELLO`; or, with no Editor/Assembler, from a cartridge built with `"ea5": true` (the workbench cartridge is), whose second menu program, **RUN PROGRAM FILE**, loads and calls the program's bootstrap (workbench manual, 1.31.0).
+**Routes.** Building a disk, and `"prun": true` in `app.json`, are **[PC]** (`skbuild.py`). Starting a disk program is **[TI]** (Editor/Assembler option 5 or RUN PROGRAM FILE: keys, no PC). Calling `PRUN` is **[PC or TI]** assembly, though a program that uses it must be built with the **[PC]** flag.
+
+**Starting it [TI].** A kernel disk program starts like any option 5 program: with the Editor/Assembler cartridge, option 5 and `DSK1.HELLO`; or, with no Editor/Assembler, from a cartridge built with `"ea5": true` (the workbench cartridge is), whose second menu program, **RUN PROGRAM FILE**, loads and calls the program's bootstrap (workbench manual, 1.31.0).
 
 ## Using it
+
+**[PC]**
 
     python3 tools/skbuild.py myapp --disk                 # build/myapp/MYAPP.dsk (double density, 360K)
     python3 tools/skbuild.py myapp --disk --geometry sssd # 90K single density: for a stock TI's own controller
@@ -26,7 +30,7 @@ A program is on one disk or volume: the bootstrap looks for `DSK1.`, `DSK2.` and
 reads single-density disks only (about 80K of files: a small application), so a real stock TI needs the `sssd` build and a small program; the CorComp, Myarc and HFDC cards, a CF7+ and a TIPI take the
 double-density disk.
 
-**Disk sizes** (1.29.0: bank files are trimmed; before, every bank was a full 8K): hello 13.8K (was 29.0K), diag 18.0K (37.2K), music 15.2K (45.4K), workbench 24.0K (45.4K). A bank file holds its content to the last non-zero byte; the kernel's is 6,898 bytes, the shared data bank 2,208,
+**Disk sizes** (1.29.0: bank files are trimmed; before, every bank was a full 8K): hello 13.8K (was 29.0K), diag 18.0K (37.2K), music 15.2K (45.4K), workbench 24.0K (45.4K). A bank file holds its content to the last non-zero byte; the kernel's was 6,898 bytes then (6,906 now), the shared data bank 2,208,
 and hello's own module 193. The cost is the bootstrap's zero-fill of the VRAM buffer before each bank: 8K of VRAM writes, about 25,000 instructions a bank, which is little against reading
 the padding it saves (32 sectors a bank); it has not been timed on a real TI.
 

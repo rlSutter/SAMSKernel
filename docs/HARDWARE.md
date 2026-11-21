@@ -63,7 +63,7 @@ is the same for 1M (two 512K chips, links W1 and W2 at 2-3) and 4M (two 2048K ch
   readback. The kernel never reads a register back (since 1.37.0; before, `AMSDET` compared the even byte, which the Tekumel
   board would have answered: the change is a robustness gain on cards that answer less, not a fix of that board).
 
-**Confirmed by the owner's revised proposal (Addendum R7, 10 November 2026)**: the register layout above (page >123 is the word >2301), that mapping off is an identity map, and that the odd byte is written first and latched. The full list of what the kernel requires of a machine, with the proposal's open points, is in `KERNEL-SPEC-REVIEW.md` (with the release outputs).
+**Confirmed by the owner's revised proposal (Addendum R7, 10 November 2026)**: the register layout above (page >123 is the word >2301), that mapping off is an identity map, and that the odd byte is written first and latched. The full list of what the kernel requires of a machine, with the proposal's open points, is in `KERNEL-SPEC-REVIEW.md` (a release output: it is written beside each release's archive and is not in the source tree).
 
 ## What was concluded from it (1.37.0)
 
@@ -289,7 +289,7 @@ VDP RAM or GROM (pointer `>83CC`, duration `>83CE`, flag bit 0 of `>83FD`); `>83
 the even byte is the low 8 bits, the odd byte bits 8-11), and `MAPPG` writes a page with its bytes swapped, so the even byte holds the low 8 bits and the odd byte bits 8-11 (0 for a page under 256: a card of 1M or less ignores the odd byte, so
 nothing changes for them). `PGFREE` and the page pool run up to `NPAGES`. **History.** Before 1.3.1 the kernel wrote the page in both bytes, which on a big card made page *p* the page `(p AND >F) * 256 + p`; it ran, but at QUIT the mapping was switched off,
 the card put its real page >A back in the window the kernel's own code was running in, and the code vanished (found on a 16M card in js99er, 29 October 2026). 1.3.1 wrote the high byte only (1M); 1.4.0 uses the whole card. The simulator models a 12-bit card
-(test group `sams16`: 128K, 1M, 2M and 16M, the self-test with pages above 255, the pool's last pages, QUIT). **Not tried on a real card above 1M, nor in js99er's 16M setting after 1.4.0.** Start-up tests every page: about 0.25 million
+(test group `sams16`: 128K, 1M, 2M and 16M, the self-test with pages above 255, the pool's last pages, QUIT). **Not tried on a real card above 1M.** js99er with a card above 1M passed steps 2, 6, 10, 12 and 12a of `docs/HARDWARE-CHECKLIST.md` on 8 November 2026 (the size it was set to was not reported). Start-up tests every page: about 0.25 million
 instructions on a 16M card (a second or so, by estimate) against 0.09 million on 1M.
 
 Registers are words at `>4000 + 2 x window` while CRU `>1E00` bit 0 is set; each latches one byte, so a word

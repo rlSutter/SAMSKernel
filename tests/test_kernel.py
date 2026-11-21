@@ -2317,6 +2317,8 @@ def common():
     m, cpu, halt = run_keys('<WAIT 20>m<WAIT 40>')
     check(word(m, 'vmb') == 300 and word(m, 'vaf') == 30 and word(m, 'vcd') == syms['pg_common'] and word(m, 'curcc') == syms['pg_ma'],
           'a MODCALL into the second module (CADD there: %d), then CADD again in the first: %d; >D000 is the common page throughout (>%02X)' % (word(m, 'vmb'), word(m, 'vaf'), word(m, 'vcd')))
+    check([word(m, 'vr5'), word(m, 'vr6'), word(m, 'vr8'), word(m, 'vr9')] == [0x5556, 0x6666, 0x1234, 0x9999],
+          'R5, R6, R8 and R9 cross a MODCALL untouched, as the guide says: R5 and R8 come back as the callee left them (%04X, %04X: >5556 and >1234 expected), R6 and R9 as they went in (%04X, %04X)' % (word(m, 'vr5'), word(m, 'vr8'), word(m, 'vr6'), word(m, 'vr9')))
     def variant(edit_json=None, edit_file=None):
         d = tempfile.mkdtemp()
         shutil.copytree(os.path.join(ROOT, 'tests', 'apps', 'common'), d + '/app')
