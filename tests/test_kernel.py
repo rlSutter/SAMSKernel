@@ -3991,6 +3991,142 @@ def inflate():
     check(DB[-1] + (1 << DE[-1]) - 1 == 32768, 'the distance table reaches the full 32,768-byte window')
     print('  (text: %d instructions for 8,192 bytes out = %d per byte)' % (ins, ins // 8192))
 
+def tipimouse():
+    """lib/tipimouse.a99 against a MODEL of the TIPI's message interface (tools/sim9900.py pi_msg: routine addresses in >4010 and >4012, called
+    with the card on, in >83E0, R0 = length, R1 = buffer): a model of the published description, not of the card.  TMINIT finds the card (and
+    leaves it off), refuses bad limits and a card whose routines are not where they should be; TMPOLL sends the byte >20, asks for three bytes,
+    and moves a pointer that is clamped, from signed movements, with the buttons masked and the new presses worked out; a short or long reply
+    changes nothing; against a Python model over a long random run; and what a caller may rely on."""
+    import asmharness, random
+    c = build('tests/apps/tmtest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'tmtest', 'kernel.equ'))
+    syms.update(asmharness.symbols(os.path.join(ROOT, 'build', 'tmtest', 'tm.equ')))
+    m = sim9900.Machine(c)
+    m.pi_card = True; m.pi_msg = True
+    m.presses, m.toggles, end = sim9900.schedule([])
+    cpu = sim9900.CPU(m)
+    cpu.pc = m.rw(m.rw(0x6006) + 2)
+    while m.insns < 100 * sim9900.VSYNC_INSNS:
+        cpu.step()
+    n = 0
+    while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+        cpu.step(); n += 1
+    call = lambda name, **r: asmharness.call(m, cpu, syms[name], {int(k[1:]): v & 0xFFFF for k, v in r.items()})
+    D = syms['appram']
+    words = lambda: [m.rw(D + 2 * i) for i in range(6)]
+    SENTINEL = 0x5A
+
+    def fresh(xmax=255, ymax=191, x=100, y=50):
+        for i in range(24):
+            m.wb(D + i, SENTINEL)
+        m.pi_sent.clear(); m.pi_replies.clear(); m.pi_calls.clear(); m.pi_r12.clear(); m.pi_mouse = None
+        r = call('tminit', r0=D, r1=xmax, r2=ymax, r3=x, r4=y)
+        return r
+
+    # TMINIT
+    r = fresh()
+    check(r[0] == 0 and m.rw(D) == 0x1000 and words()[1:5] == [100, 50, 255, 191] and m.rw(D + 10) == 0 and m.rb(D + 12) == 0x20,
+          'TMINIT finds the TIPI (R0 = %d) and describes the mouse: CRU base >%04X, x,y,xmax,ymax %s, no buttons, the request byte >20' % (r[0], m.rw(D), words()[1:5]))
+    check(not m.pi_on and not m.dsr_on and m.pi_sent == [] and m.pi_calls == [], 'TMINIT leaves every card off and makes no request')
+    bad = []
+    for kw in (dict(xmax=0x8000), dict(ymax=0x8000), dict(x=256), dict(y=192), dict(x=0xFFFF), dict(y=0xFFFF), dict(xmax=0xFFFF)):
+        for i in range(24):
+            m.wb(D + i, SENTINEL)
+        a = dict(xmax=255, ymax=191, x=100, y=50); a.update(kw)
+        r = call('tminit', r0=D, r1=a['xmax'], r2=a['ymax'], r3=a['x'], r4=a['y'])
+        if r[0] != 3 or any(m.rb(D + i) != SENTINEL for i in range(24)) or m.pi_on:
+            bad.append((kw, r[0]))
+    check(not bad, 'TMINIT refuses a limit or a start out of range (R0 = 3), touching nothing: %s' % bad)
+    r = call('tminit', r0=D, r1=0, r2=0, r3=0, r4=0)
+    check(r[0] == 0, 'a one-pixel field is allowed (xmax = ymax = 0): R0 = %d' % r[0])
+    ams = m.ams_regs_visible
+    m.pi_card = False
+    writes = []; orig = m.cru_write
+    m.cru_write = lambda bit, v: (writes.append(bit), orig(bit, v))[1]
+    r = call('tminit', r0=D, r1=255, r2=191, r3=0, r4=0)
+    m.cru_write = orig
+    check(r[0] == 1 and not m.pi_on and not m.dsr_on and m.ams_regs_visible == ams and 0xF00 not in writes and 0x880 in writes,
+          'no TIPI in the machine (the disk controller stand-in is there, and looked at): R0 = %d, every card off, the SAMS\'s CRU bit never touched (%s)' % (r[0], sorted(set(hex(w) for w in writes))))
+    m.pi_card = True
+    save = bytes(m.pirom_msg[0x10:0x14])
+    res = []
+    for v in (0, 0x4010, 0x4121, 0x6000, 0x3FFE):
+        m.pirom_msg[0x10:0x12] = v.to_bytes(2, 'big')
+        res.append(call('tminit', r0=D, r1=255, r2=191, r3=0, r4=0)[0])
+    m.pirom_msg[0x10:0x14] = save
+    m.pirom_msg[0x12:0x14] = (0x4111).to_bytes(2, 'big')
+    res.append(call('tminit', r0=D, r1=255, r2=191, r3=0, r4=0)[0])
+    m.pirom_msg[0x10:0x14] = save
+    check(res == [2] * 6 and not m.pi_on, 'a card named TIPI without its message routines (zero, inside the header, odd, past the window, below it; the send word odd) is refused, R0 = 2: %s' % res)
+    save = bytes(m.pirom_msg[0x34:0x39])
+    res = []
+    for nm in (b'\x04TIPJ', b'\x04TIQI', b'\x04UIPI', b'\x05TIPI'):
+        m.pirom_msg[0x34:0x39] = nm
+        res.append(call('tminit', r0=D, r1=255, r2=191, r3=0, r4=0)[0])
+    m.pirom_msg[0x34:0x39] = save
+    check(res == [1] * 4, 'only a first device named TIPI is taken: a card with another name is passed over (R0 = 1 each: %s)' % res)
+    r = fresh()
+    check(r[0] == 0, 'and the model is put back: R0 = %d' % r[0])
+
+    # TMPOLL against a model
+    class Mouse:
+        def __init__(s, x, y, xmax, ymax):
+            s.x, s.y, s.xm, s.ym, s.b = x, y, xmax, ymax, 0
+        def poll(s, dx, dy, bb):
+            sg = lambda v: v - 256 if v > 127 else v
+            s.x = min(max(s.x + sg(dx), 0), s.xm)
+            s.y = min(max(s.y + sg(dy), 0), s.ym)
+            new = bb & 7 & ~s.b
+            s.b = bb & 7
+            return [s.x, s.y, s.b, new]
+    def poll(dx, dy, bb, **regs):
+        m.pi_replies.append(bytes([dx, dy, bb]))
+        return call('tmpoll', r0=D, **regs)
+    fresh(); M = Mouse(100, 50, 255, 191)
+    steps = [(5, 253, 1), (156, 2, 3), (156, 156, 0), (127, 127, 4), (127, 127, 0), (127, 0, 6), (0, 0, 0xFB), (0, 0, 0xF8), (128, 128, 5)]
+    bad = []
+    for dx, dy, bb in steps:
+        want = M.poll(dx, dy, bb)
+        r = poll(dx, dy, bb)
+        got = [r[1], r[2], r[3], r[4]]
+        if r[0] != 0 or got != want or m.rw(D + 2) != want[0] or m.rw(D + 4) != want[1] or m.rw(D + 10) != want[2]:
+            bad.append(((dx, dy, bb), r[0], got, want))
+    check(not bad, 'TMPOLL over %d scripted polls (left, up, both ways past the edges, every button, junk in the buttons byte\'s high bits, -128): position, buttons and new presses as the model: %s' % (len(steps), bad[:2]))
+    fresh(); M = Mouse(100, 50, 255, 191)
+    r = poll(0x10, 0x20, 1); M.poll(0x10, 0x20, 1)
+    check(m.pi_sent == [b'\x20'] and m.pi_calls == [('sendmsg', 1, D + 12), ('recvmsg', 3, D + 13)],
+          'one poll: the byte >20 sent (length 1, from the descriptor at +12), then three bytes asked for into +13: %s' % m.pi_calls)
+    check(bytes(m.rb(D + 13 + i) for i in range(3)) == b'\x10\x20\x01' and not m.pi_on and m.pi_msg_errors == [],
+          'the raw reply is kept (+13), the card is off again, and the routines were called with its ROM on, in >83E0, interrupts off: %s' % m.pi_msg_errors)
+    check(m.pi_r12 == [0x1000, 0x1000], 'and with R12 of the called workspace holding the card\'s CRU base, as a DSR is called: %s' % [hex(x) for x in m.pi_r12])
+    before = bytes(m.rb(D + i) for i in range(24))
+    res = []
+    for rep in (b'', b'\x01', b'\x01\x02', b'\x01\x02\x04\x09'):
+        m.pi_replies.append(rep)
+        r = call('tmpoll', r0=D)
+        res.append((r[0], r[4], r[1:4]))
+        after = bytes(m.rb(D + i) for i in range(24))
+        if after[:13] != before[:13]:
+            res.append('changed')
+    check(all(x[0] == 1 and x[1] == 0 and x[2] == [M.x, M.y, M.b] for x in res if x != 'changed') and 'changed' not in res and not m.pi_on and m.pi_msg_errors == [],
+          'a reply that is not three bytes (none, one, two, four) changes nothing: R0 = 1, the pointer and buttons as they were, the card off: %s' % res)
+    # a long random run
+    rnd = random.Random(7)
+    fresh(xmax=300, ymax=99, x=150, y=40); M = Mouse(150, 40, 300, 99)
+    bad = None
+    for i in range(400):
+        dx, dy = rnd.choice((rnd.getrandbits(8), rnd.choice((0, 1, 127, 128, 129, 255)))), rnd.getrandbits(8)
+        bb = rnd.getrandbits(8) if rnd.random() < 0.7 else rnd.choice((0, 1, 2, 4))
+        want = M.poll(dx, dy, bb)
+        r = poll(dx, dy, bb)
+        if [r[0]] + r[1:5] != [0] + want and bad is None:
+            bad = (i, (dx, dy, bb), r[:5], want)
+    check(bad is None and m.pi_msg_errors == [], 'a random run of 400 polls (signed movements to every edge, any buttons byte) against the model: %s' % (bad,))
+    r = fresh(); m.pi_replies.append(b'\x01\x01\x00')
+    r = call('tmpoll', r0=D, r10=0x1234, r13=0x2345, r14=0x3456, r15=0x4567)
+    check(r[10] == 0x1234 and r[13] == 0x2345 and r[14] == 0x3456 and r[15] == 0x4567,
+          'TMPOLL keeps R10 and up (%s) and returns in the workspace the caller had' % [hex(x) for x in r[10:]])
+
 def scroll():
     """lib/scroll.a99: the scrolling tile map on layer 2.  A random map (100 x 60 tiles of random patterns and colours) is scrolled by SCRINI,
     SCRTO and SCRBY in the three shapes of ring (64 x 48, 64 x 24, 32 x 48) and the picture the project's F18A renderer (js99er's rules) draws
@@ -4523,7 +4659,7 @@ def gpuws():
               'the GPU program moves its 80 bytes and leaves VRAM >0000-0007 alone, with the GPU workspace at >%04X (VRAM now %s)' % (wp, bytes(m.vram[0:8]).hex()))
 
 
-GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('bitmap', bitmap), ('inflate', inflate), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
+GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('bitmap', bitmap), ('inflate', inflate), ('tipimouse', tipimouse), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
           ('files', files), ('browser', browser), ('modes', modes), ('modesquit', modes_quit), ('music', music), ('rom', rom), ('realdsr', realdsr)]
 
 if __name__ == '__main__':

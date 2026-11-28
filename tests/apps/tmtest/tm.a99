@@ -1,0 +1,13 @@
+*======================================================================
+* tm.a99 - a module for tests/test_kernel.py (group tipimouse): only the
+* TIPI mouse include, so that the test can call its routines.
+*======================================================================
+       COPY "kernel.equ"
+       COPY "macros.a99"
+
+       AORG >C000
+       DATA INIT,TICK,INIT,0
+INIT   RT
+TICK   RT
+
+       COPY "tipimouse.a99"

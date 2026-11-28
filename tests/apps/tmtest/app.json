@@ -1,0 +1,7 @@
+{
+  "name": "TIPI MOUSE TEST",
+  "min_pages": 128,
+  "modules": [
+    {"name": "tm", "source": "tm.a99"}
+  ]
+}

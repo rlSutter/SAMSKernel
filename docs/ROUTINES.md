@@ -665,3 +665,13 @@ a block with its own codes: read them, build them, then ZICOD.
 ### `ZICOD` *(internal)*
 
 the symbols of a block, with the codes built: literals are copied, a length and distance copy from the output, 256 ends the block.  R0 = 0, 3, 4 or 5 as INFLATE's status.
+
+## Optional include: the TIPI mouse (lib/tipimouse.a99; COPY it into your module; not tried on a TIPI)
+
+### `TMINIT`
+
+find the TIPI and describe a mouse.  R0 = the descriptor (20 bytes of your RAM), R1 = xmax and R2 = ymax (0-32767: the pointer moves from 0 to these, inclusive), R3 = x and R4 = y to start at (0 to xmax, 0 to ymax).  R0 = 0 ready; 1 no TIPI card found; 2 a card named TIPI whose message routines are not where they should be (the words at >4010 and >4012 are not even addresses in >4020-5FFE); 3 a limit or start is out of range (nothing is touched).  No request is made.  Uses R0-R9, R12.
+
+### `TMPOLL`
+
+ask for the mouse and move the pointer.  R0 = the descriptor. R0 = 0 done; 1 the reply was not three bytes (nothing changes).  Either way R1 = x, R2 = y, R3 = the buttons now (1 left, 2 middle, 4 right) and R4 = the buttons pressed since the last poll (not held then, held now; 0 after a failed poll).  Slow: it asks the Pi.  Uses R0-R9, R12.

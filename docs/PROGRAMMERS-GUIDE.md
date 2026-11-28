@@ -693,6 +693,24 @@ packed = c.compress(data) + c.flush()
 
 `-13` keeps every match inside an 8K buffer, which is what one SAMS window pair (`>E000-FFFF`) holds. Call it with R0 = the packed data, R1 = where the output goes, R2 = a 1,080-byte work area (`ZIWSZ`) of your RAM at an even address, R3 = the most it may write: it returns R0 = the bytes written, R1 = 0 or a status (1 reserved block type, 2 a stored block's length check failed, 3 not valid DEFLATE, 4 the output limit was reached, 5 a match reaching back before the start of this call's output), R2 = the address after the last input byte. It reads the input a byte at a time and never past a valid stream's end, so the packed data may sit in a window you map before the call. To fill VRAM, unpack into a window and `VMBW` it. The zlib and gzip wrappers (a 2- or 10-byte header, a checksum) are not read: pass the address after the header. Test group `inflate` checks it against Python's `zlib` on text, noise, tile data, every level and strategy, streams of several blocks, the output limit, and hand-made streams for each error.
 
+### A mouse on the TIPI (`lib/tipimouse.a99`)
+
+**Not tried on a TIPI: it follows the TIPI's published description and a model of it.** `TMINIT` finds the card and describes a mouse (a 20-byte descriptor of your RAM, the pointer's limits and its starting place); `TMPOLL` asks the card once and moves the pointer, clamped, returning R1 = x, R2 = y, R3 = the buttons (1 left, 2 middle, 4 right) and R4 = the buttons newly pressed since the last poll. About 330 bytes, an optional include (`COPY "tipimouse.a99"` in a module).
+
+```
+       LI   R0,MOUSE           20 bytes of APPRAM
+       LI   R1,255             xmax
+       LI   R2,191             ymax
+       LI   R3,128             start x
+       LI   R4,96              start y
+       BL   @TMINIT            R0 = 0; 1 no TIPI, 2 its routines are not where expected, 3 bad limits
+       ...
+       LI   R0,MOUSE
+       BL   @TMPOLL            R0 = 0; R1,R2 = x,y; R3 = buttons; R4 = new presses
+```
+
+Poll when you want the pointer, once a frame at most: each poll asks the Pi, which takes a good while. Interrupts stay masked, as everywhere in the kernel, and the SAMS's registers must not be switched on while the TIPI's ROM is (the kernel leaves them off between its own calls). If the card's replies are not what the library assumes (signed bytes, plus meaning right and down; the buttons in bits 0 to 2), the three raw bytes of the last reply are at descriptor +13 to +15 for a program to decode itself. The header of the file lists exactly what was read from where, and what is a guess.
+
 ### Maps and tiles from the PC (`tools/sktiles.py`)
 
 `tools/sktiles.py --map world.csv --tiles sheet.png --out build/world` turns what the PC makes into the data the scroller shows: a **map** from Tiled (mapeditor.org; CSV, or a TMX file's CSV layer, `--layer NAME` to pick one, `--subtract 1` because Tiled counts from 1 and keeps 0 for empty), and a **tile sheet** (a PNG of 8 x 8 tiles; a pixel darker than half grey is set, `--invert` flips it; `--first N` numbers the sheet from N). It writes `build/world-map.a99` (the label, the bytes a row at a time and the equates for the width and height), `build/world-tiles.a99` (8 bytes a tile, and with `--colors 4:3,9:5,...` the classic colour table's 32 bytes) and, with `--bin`, the raw map. A tile number that does not fit a byte is refused. Tested in group `sktiles` (9 checks). `examples/scroll/mkmap.py` makes the example's world the same way, procedurally.

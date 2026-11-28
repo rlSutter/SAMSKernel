@@ -194,6 +194,27 @@ class Machine:
         for i, w in enumerate((0x0181, 0x045B)):
             pirom[0x60 + 2 * i: 0x62 + 2 * i] = w.to_bytes(2, 'big')
         self.pirom = pirom
+        # the TIPI's message interface, as MODELLED from what its authors describe (not its code): with pi_msg
+        # set the card's ROM is this variant, with the receive routine's address in the word at >4010 and the
+        # send routine's in >4012 (the device list moves to >4030); each routine is a simulator trap and RT.
+        # Called as the authors say, with the card on, in the GPL workspace >83E0 with R0 = the length and
+        # R1 = the buffer, a call is logged in pi_sent / answered from pi_replies (bytes: a reply, or what
+        # pi_mouse(sent) makes of the request); R0 comes back the bytes received; R2-R4 are changed, as the
+        # routines use them.  A call that breaks those rules is noted in pi_msg_errors.
+        pim = bytearray(pirom)
+        pim[8:10] = (0x4030).to_bytes(2, 'big'); pim[0x10:0x1A] = bytes(10)
+        pim[0x10:0x12] = (0x4100).to_bytes(2, 'big'); pim[0x12:0x14] = (0x4110).to_bytes(2, 'big')
+        pim[0x30:0x32] = b'\x00\x00'; pim[0x32:0x34] = (0x4050).to_bytes(2, 'big'); pim[0x34:0x39] = b'\x04TIPI'
+        pim[0x100:0x104] = (0x0183).to_bytes(2, 'big') + (0x045B).to_bytes(2, 'big')
+        pim[0x110:0x114] = (0x0182).to_bytes(2, 'big') + (0x045B).to_bytes(2, 'big')
+        self.pirom_msg = pim
+        self.pi_msg = False
+        self.pi_sent = []
+        self.pi_replies = []
+        self.pi_mouse = None
+        self.pi_msg_errors = []
+        self.pi_calls = []
+        self.pi_r12 = []
         rom = bytearray(0x2000)
         rom[0:4] = b'\xAA\x01\x00\x00'
         rom[4:6] = (0x4020).to_bytes(2, 'big'); rom[8:10] = (0x4010).to_bytes(2, 'big')
@@ -235,7 +256,7 @@ class Machine:
                     return (v & 0xFF) if not addr & 1 else 0xFF     # only the eight even-byte bits read back (Tekumel board)
                 return self.map[(addr - 0x4000) >> 1]
             if self.pi_on:
-                return self.pirom[addr - 0x4000]
+                return (self.pirom_msg if self.pi_msg else self.pirom)[addr - 0x4000]
             if self.tifdc is not None and self.tifdc.rom_on:
                 return self.tifdc.read(addr)
             if self.dsr_on:
@@ -441,6 +462,32 @@ class Machine:
             self.pi_on = bool(v)
         elif bit == 21:           # 9901 output 21: ALPHA LOCK select (active low)
             self.cru21 = v
+
+    def pi_msg_trap(self, cpu, send):
+        """The TIPI model's sendmsg (send=True) or recvmsg routine; see pi_msg in __init__."""
+        name = 'sendmsg' if send else 'recvmsg'
+        if not self.pi_on:
+            self.pi_msg_errors.append('%s called with the TIPI\'s ROM off' % name)
+        if cpu.wp != 0x83E0:
+            self.pi_msg_errors.append('%s called in workspace >%04X, not the GPL workspace >83E0' % (name, cpu.wp))
+        if cpu.limi != 0:
+            self.pi_msg_errors.append('%s called with interrupts on' % name)
+        n, buf = self.rw(0x83E0), self.rw(0x83E2)
+        self.pi_calls.append((name, n, buf)); self.pi_r12.append(self.rw(0x83F8))
+        if send:
+            data = bytes(self.rb(buf + i) for i in range(n))
+            self.pi_sent.append(data)
+            if self.pi_mouse is not None:
+                self.pi_replies.append(self.pi_mouse(data))
+            got = n
+        else:
+            reply = self.pi_replies.pop(0) if self.pi_replies else b''
+            for i, b in enumerate(reply):
+                self.wb(buf + i, b)
+            got = len(reply)
+        self.ww(0x83E0, got)
+        for r in (2, 3, 4):
+            self.ww(0x83E0 + 2 * r, 0xBAD0 + r)      # the routines use R0-R4
 
     def dsr_trap(self, cpu):
         """Perform the PAB operation that the fake DSK1 DSR was called for.
@@ -843,6 +890,9 @@ class CPU:
             return
         if op == 0x0181:                       # simulator trap: the TIPI model's power-up routine ran
             m.pi_powered = True
+            return
+        if op in (0x0182, 0x0183):             # simulator trap: the TIPI model's send / receive message routine
+            m.pi_msg_trap(self, op == 0x0182)
             return
         top = op >> 12
         # ---- dual operand: A AB C CB S SB SOC SOCB SZC SZCB MOV MOVB
