@@ -3,7 +3,7 @@
 
   python3 tests/test_kernel.py [group ...]      (no names: all)
 
-Groups: sources dbg sams16 tipi hfdccru linein resident poolmax poolscan slotd trim textonly fastmap fileprog fplayout framehook brkflag editorapp sourcesdisk jumpcheck fileapi dsdd dsddworkbench editorpages reversi reversiti joystick files2 native nativemods nativedisk tiprograms workbench workbenchfull boot refusal ram keys quit modules files browser modes modesquit music rom realdsr
+Groups: sources dbg sams16 tipi hfdccru linein resident poolmax poolscan slotd trim textonly fastmap fileprog fplayout framehook brkflag editorapp sourcesdisk jumpcheck fileapi dsdd dsddworkbench editorpages reversi reversiti joystick files2 native nativemods nativedisk tiprograms workbench workbenchfull boot refusal ram keys quit modules files browser modes modesquit music rom realdsr v9938
 Builds the examples first (tools/skbuild.py; XAS99 or ./xdt99 needed).
 The 'rom' group runs the real console ROM's interrupt routine when
 TI_CONSOLE_ROM names your own copy of the 8K console ROM (a raw dump, or
@@ -157,6 +157,7 @@ def quit_():
         check(regs[49] == 0 and regs[50] == 0 and regs[51] == 0x20 and regs[15] == 0, 'F18A registers as at power-up before the reset')
         check(pal.get(7) == 0x4EF and pal.get(15) == 0xFFF, 'standard palette restored')
         check(not mapping, 'SAMS mapping off at the reset')
+        check(getattr(m, 'at_reset_unlocked', True) is False, 'the F18A locked again before the reset, as at power-up (the console\'s reset does not lock it)')
 
 def modules():
     c = build('diag')
@@ -1523,11 +1524,11 @@ def poolmax():
             open(d + '/app/resident.a99', 'a').write(edit_res)
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), d + '/app', '--out', d + '/out'], capture_output=True, text=True)
         return r, d + '/out'
-    big = '       BSS  100\n'
+    big = '       BSS  50\n'
     r, out = build_variant(lambda j: j.pop('pool_max_pages', None))
     check(r.returncode != 0 and 'page-pool bitmap' in (r.stdout + r.stderr), 'with the default bitmap (512 bytes) the test application\'s resident code (LINEIN, with its scrolling field and long lines, is about 1,130 bytes) does not fit: %s' % (r.stdout + r.stderr).strip().split('\n')[-1][:90])
     r, out = build_variant(lambda j: j.update(pool_max_pages=256), big)
-    check(r.returncode == 0 and 'at >BFE0' in r.stdout, 'with "pool_max_pages": 256 (a 32-byte bitmap at >BFE0) it fits with 100 more bytes: %s' % [l for l in r.stdout.split('\n') if l.startswith('kernel')])
+    check(r.returncode == 0 and 'at >BFE0' in r.stdout, 'with "pool_max_pages": 256 (a 32-byte bitmap at >BFE0) it fits with 50 more bytes: %s' % [l for l in r.stdout.split('\n') if l.startswith('kernel')])
     syms = asmharness.symbols(os.path.join(out, 'kernel.equ'))
     check(syms['poolbm'] == 0xBFE0 and syms['poolmx'] == 256 and syms['poolwd'] == 16, 'kernel.equ says: POOLBM >%04X, POOLMX %d, POOLWD %d' % (syms['poolbm'], syms['poolmx'], syms['poolwd']))
     c = open(glob.glob(out + '/*8.bin')[0], 'rb').read()
@@ -1606,7 +1607,7 @@ def sourcesdisk():
         for m in re.finditer(r'^\s+COPY\s+"([^"]+)\.a99"', text, re.M):
             if m.group(1).lower() not in have:
                 missing.add(m.group(1).lower())
-    check(missing == {'appcfg', 'appname', 'appmsg', 'modid'}, 'every COPY target is on the disk except the files the build writes for each application (modid only for a module-program host): %s' % sorted(missing))
+    check(missing == {'appcfg', 'appname', 'appmsg', 'modid', 'v9938', 'v99det', 'video99'}, 'every COPY target is on the disk except the files the build writes for each application (modid only for a module-program host) and the V9938 build\'s three (SRCNOTES says so): %s' % sorted(missing))
     info = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.environ['XAS99']), 'xdm99.py'), out], capture_output=True, text=True).stdout.split('\n')[0]
     used = int(re.search(r':\s+(\d+) used\s+(\d+) free', info).group(1))
     check('SOURCES' in info and '2S/2D' in info and used < 1400, 'a double-density disk named SOURCES with room to spare (under 1,400 of 1,440 sectors used): %s' % info.strip())
@@ -3275,7 +3276,7 @@ def motion():
     out = r.stdout + r.stderr
     check(r.returncode != 0 and 'SPM' in out and '"motion' in out, 'a program that calls SPMINI and the rest without "motion": true is refused by name: %s' % out.strip().split('\n')[-1][:100])
     r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'examples', 'hello'), '--out', d + '/h'], capture_output=True, text=True)
-    check('kernel 6906 bytes' in r.stdout, 'without the feature the kernel is still 6,906 bytes')
+    check('kernel 6970 bytes' in r.stdout, 'without the feature the kernel is still 6,970 bytes')
     r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'tests', 'apps', 'motiontest'), '--out', d + '/m'], capture_output=True, text=True)
     n = re.search(r'kernel (\d+) bytes', r.stdout)
     check(n and 7300 < int(n.group(1)) < 7600, 'with motion and its helpers the kernel is %s bytes' % (n.group(1) if n else '?'))
@@ -3995,7 +3996,8 @@ def tipimouse():
     """lib/tipimouse.a99 against a MODEL of the TIPI's message interface (tools/sim9900.py pi_msg: routine addresses in >4010 and >4012, called
     with the card on, in >83E0, R0 = length, R1 = buffer): a model of the published description, not of the card.  TMINIT finds the card (and
     leaves it off), refuses bad limits and a card whose routines are not where they should be; TMPOLL sends the byte >20, asks for three bytes,
-    and moves a pointer that is clamped, from signed movements, with the buttons masked and the new presses worked out; a short or long reply
+    and moves a pointer that is clamped, from signed movements (optionally scaled by 2/3, as the TIPI author's programs do), with the buttons
+    masked with 7 (left 1, right 2, middle 4; the raw PS/2 packet's always-set bit and sign bits ignored) and the new presses worked out; a short or long reply
     changes nothing; against a Python model over a long random run; and what a caller may rely on."""
     import asmharness, random
     c = build('tests/apps/tmtest')
@@ -4025,8 +4027,8 @@ def tipimouse():
 
     # TMINIT
     r = fresh()
-    check(r[0] == 0 and m.rw(D) == 0x1000 and words()[1:5] == [100, 50, 255, 191] and m.rw(D + 10) == 0 and m.rb(D + 12) == 0x20,
-          'TMINIT finds the TIPI (R0 = %d) and describes the mouse: CRU base >%04X, x,y,xmax,ymax %s, no buttons, the request byte >20' % (r[0], m.rw(D), words()[1:5]))
+    check(r[0] == 0 and m.rw(D) == 0x1001 and words()[1:5] == [100, 50, 255, 191] and m.rw(D + 10) == 0 and m.rb(D + 12) == 0x20 and m.rw(D + 16) == 0 and m.rw(D + 18) == 0xFFFF,
+          'TMINIT finds the TIPI (R0 = %d) and describes the mouse: CRU base and how to talk to it >%04X (this model\'s ROM is not the hardware build: +1 = 1, the ROM\'s routines), x,y,xmax,ymax %s, no buttons, the request byte >20, the scale (+16) 0, the limit (+18) 65,535' % (r[0], m.rw(D), words()[1:5]))
     check(not m.pi_on and not m.dsr_on and m.pi_sent == [] and m.pi_calls == [], 'TMINIT leaves every card off and makes no request')
     bad = []
     for kw in (dict(xmax=0x8000), dict(ymax=0x8000), dict(x=256), dict(y=192), dict(x=0xFFFF), dict(y=0xFFFF), dict(xmax=0xFFFF)):
@@ -4070,10 +4072,14 @@ def tipimouse():
 
     # TMPOLL against a model
     class Mouse:
-        def __init__(s, x, y, xmax, ymax):
-            s.x, s.y, s.xm, s.ym, s.b = x, y, xmax, ymax, 0
+        def __init__(s, x, y, xmax, ymax, scale=False):
+            s.x, s.y, s.xm, s.ym, s.b, s.scale = x, y, xmax, ymax, 0, scale
         def poll(s, dx, dy, bb):
-            sg = lambda v: v - 256 if v > 127 else v
+            def sg(v):
+                v = v - 256 if v > 127 else v
+                if s.scale:
+                    v = (1 if v >= 0 else -1) * (2 * abs(v) // 3)       # as C's (2 * v) / 3 truncates
+                return v
             s.x = min(max(s.x + sg(dx), 0), s.xm)
             s.y = min(max(s.y + sg(dy), 0), s.ym)
             new = bb & 7 & ~s.b
@@ -4084,6 +4090,7 @@ def tipimouse():
         return call('tmpoll', r0=D, **regs)
     fresh(); M = Mouse(100, 50, 255, 191)
     steps = [(5, 253, 1), (156, 2, 3), (156, 156, 0), (127, 127, 4), (127, 127, 0), (127, 0, 6), (0, 0, 0xFB), (0, 0, 0xF8), (128, 128, 5)]
+    steps += [(0, 0, 8 | b) for b in range(8)] + [(0, 0, 0x08), (0, 0, 0xF8 | 7), (0, 0, 0x38 | 5), (0, 0, 0xC8 | 2)]    # raw PS/2 first bytes: bit 3 always set, signs and overflows above
     bad = []
     for dx, dy, bb in steps:
         want = M.poll(dx, dy, bb)
@@ -4091,7 +4098,7 @@ def tipimouse():
         got = [r[1], r[2], r[3], r[4]]
         if r[0] != 0 or got != want or m.rw(D + 2) != want[0] or m.rw(D + 4) != want[1] or m.rw(D + 10) != want[2]:
             bad.append(((dx, dy, bb), r[0], got, want))
-    check(not bad, 'TMPOLL over %d scripted polls (left, up, both ways past the edges, every button, junk in the buttons byte\'s high bits, -128): position, buttons and new presses as the model: %s' % (len(steps), bad[:2]))
+    check(not bad, 'TMPOLL over %d scripted polls (left, up, both ways past the edges, every one of the eight button combinations with the PS/2 packet\'s always-set bit and its sign and overflow bits, -128): position, buttons and new presses as the model: %s' % (len(steps), bad[:2]))
     fresh(); M = Mouse(100, 50, 255, 191)
     r = poll(0x10, 0x20, 1); M.poll(0x10, 0x20, 1)
     check(m.pi_sent == [b'\x20'] and m.pi_calls == [('sendmsg', 1, D + 12), ('recvmsg', 3, D + 13)],
@@ -4122,10 +4129,656 @@ def tipimouse():
         if [r[0]] + r[1:5] != [0] + want and bad is None:
             bad = (i, (dx, dy, bb), r[:5], want)
     check(bad is None and m.pi_msg_errors == [], 'a random run of 400 polls (signed movements to every edge, any buttons byte) against the model: %s' % (bad,))
+    # the buttons: left 1, right 2, middle 4, each by its own mask, all three at once
+    fresh(); bad = []
+    for b in range(8):
+        r = poll(0, 0, 8 | b)
+        if r[3] != b or (r[3] & 1 != b & 1) or (r[3] & 2 != b & 2) or (r[3] & 4 != b & 4):
+            bad.append((b, r[3]))
+        poll(0, 0, 8)
+    check(not bad, 'the buttons byte >08 + any of 7 (left 1, right 2, middle 4, all three together): R3 is the 7 bits, whatever the always-set bit says: %s' % bad)
+    # the scale (+16): 2/3 of each movement, toward zero, as the TIPI author's programs
+    fresh(xmax=1000, ymax=1000, x=500, y=500); M = Mouse(500, 500, 1000, 1000, scale=True)
+    m.ww(D + 16, 1)
+    bad = []
+    vals = [0, 1, 2, 3, 4, 5, 127, 128, 129, 130, 253, 254, 255]
+    for dx in vals:
+        for dy in (0, 1, 2, 130, 254, 255, 127, 128):
+            want = M.poll(dx, dy, 0)
+            r = poll(dx, dy, 0)
+            if [r[0], r[1], r[2]] != [0] + want[:2]:
+                bad.append(((dx, dy), r[:3], want[:2]))
+            M.x, M.y = 500, 500; m.ww(D + 2, 500); m.ww(D + 4, 500)
+    check(not bad, 'with the scale on (+16 = 1) every movement is 2/3 of itself, truncated toward zero (1 gives 0, 2 gives 1, -1 gives 0, -2 gives -1, 127 gives 84, -128 gives -85): %d mismatches %s' % (len(bad), bad[:2]))
+    fresh(xmax=1000, ymax=1000, x=500, y=500)
+    r = poll(150, 3, 0)                     # -106 and 3: as sent with the scale off
+    check(r[1] == 394 and r[2] == 503, 'and with the scale off (TMINIT\'s 0) the movements are as they came: -106 and 3 gave %d, %d' % (r[1], r[2]))
+    # TMSETL: the replies after start-up are read and dropped until one has no movement, then four more
+    def settle(replies, limit=0):
+        fresh(); m.pi_replies.extend(replies)
+        r = call('tmsetl', r0=D, r1=limit)
+        return r[0], len(m.pi_sent), m.rw(D + 2), m.rw(D + 4), m.rw(D + 10)
+    a = settle([b'\x00\x00\x08'] * 5)
+    b = settle([b'\x05\xFB\x09', b'\x7F\x80\x0A', b'\x01\x00\x08', b'\x00\x00\x08', b'\x09\x09\x08', b'\x00\x00\x08', b'\x00\x00\x08', b'\x00\x00\x0B'])
+    check(a == (0, 5, 100, 50, 0) and b == (0, 8, 100, 50, 3),
+          'TMSETL: still at once, 5 replies (the still one and four more); three moving first, then 8: the pointer never moves, and the last reply\'s buttons (left and right) become the buttons held: %s %s' % (a, b))
+    m.pi_replies.append(b'\x00\x00\x0B')
+    r = call('tmpoll', r0=D)
+    check(r[0] == 0 and r[3] == 3 and r[4] == 0, 'so the next TMPOLL with the same buttons down reports no new press: R3 = %d, R4 = %d' % (r[3], r[4]))
+    d = settle([b'\x00\x03\x08', b'\x00\xFD\x08'] + [b'\x00\x00\x08'] * 5)
+    check(d[:2] == (0, 7), 'TMSETL: a reply moving only up or down is not still (x 0, y 3 then -3; then 5): 7 replies: %s' % (d[:2],))
+    c1 = settle([b'\x01\x00\x08'] * 30, limit=10)
+    c2 = settle([b'\x01\x00\x08', b'\x00\x00\x08', b'\x00\x00\x08'], limit=10)
+    c3 = settle([b'\x01\x00\x08', b'\x00\x00'])
+    check(c1[:2] == (2, 10) and c2[:2] == (1, 4) and c3[:2] == (1, 2) and c1[2:4] == (100, 50),
+          'TMSETL gives up: never still with a limit of 10 (R0 = 2 after exactly 10), a short reply among the four after (R0 = 1), a short reply before (R0 = 1): %s %s %s' % (c1, c2, c3))
+    c4 = settle([b'\x01\x00\x08'] * 70000)
+    check(c4[:2] == (2, 65536), 'a limit of 0 means 65,536 replies: %s' % (c4[:2],))
+    fresh(); m.pi_replies.extend([b'\x00\x00\x08'] * 5)
+    r = call('tmsetl', r0=D, r1=0, r10=0x1234, r13=0x2345, r14=0x3456, r15=0x4567)
+    check(r[10] == 0x1234 and r[13] == 0x2345 and r[14] == 0x3456 and r[15] == 0x4567 and not m.pi_on and m.pi_msg_errors == [],
+          'TMSETL keeps R10 and up, leaves the card off, and calls the routines as TMPOLL does: %s' % m.pi_msg_errors)
     r = fresh(); m.pi_replies.append(b'\x01\x01\x00')
     r = call('tmpoll', r0=D, r10=0x1234, r13=0x2345, r14=0x3456, r15=0x4567)
     check(r[10] == 0x1234 and r[13] == 0x2345 and r[14] == 0x3456 and r[15] == 0x4567,
           'TMPOLL keeps R10 and up (%s) and returns in the workspace the caller had' % [hex(x) for x in r[10:]])
+    # on a card whose ROM is the hardware build: TPSEND and TPRECV (lib/tipimsg.a99), with the time and length limits
+    import tipiports
+    rom0 = bytes(m.pirom_msg)
+    P = tipiports.TipiPorts().attach(m)
+    r = fresh()
+    check(r[0] == 0 and m.rw(D) == 0x1000 and m.rw(D + 18) == 0xFFFF, 'on the hardware build\'s ROM TMINIT chooses TPSEND and TPRECV (+0 = >%04X, +1 = 0)' % m.rw(D))
+    M = Mouse(100, 50, 255, 191)
+    bad = []
+    for dx, dy, bb in ((5, 253, 9), (156, 2, 0x0B), (0, 0, 8), (127, 128, 0x0C)):
+        m.pi_replies.append(bytes([dx, dy, bb]))
+        want = M.poll(dx, dy, bb)
+        r = call('tmpoll', r0=D)
+        if [r[0]] + r[1:5] != [0] + want:
+            bad.append(((dx, dy, bb), r[:5], want))
+    check(not bad and m.pi_calls == [] and m.pi_sent == [b'\x20'] * 4 and not P.errors and not m.pi_on,
+          'TMPOLL through the ports: the request >20 sent, the pointer and buttons as the model, the ROM\'s routines never called, the exchange as the DSR\'s: %s %s' % (bad, P.errors[:2]))
+    before = bytes(m.rb(D + i) for i in range(28))
+    m.pi_replies.append(b'\x05\x05\x09\x77\x66')
+    r = call('tmpoll', r0=D)
+    after = bytes(m.rb(D + i) for i in range(28))
+    check(r[0] == 1 and r[1:3] == [M.x, M.y] and after[:13] == before[:13] and after[16:] == before[16:] and P.leftover() == 0,
+          'a reply of five bytes: R0 = 1, the pointer where it was, and nothing written past +15 (the scale at +16 and what follows the descriptor as they were); the rest of the reply read and dropped')
+    P.dead = True
+    m.ww(D + 18, 40)
+    p0 = P.polls
+    r = call('tmpoll', r0=D, r10=0x3E00)
+    a = (r[0], r[1:3] == [M.x, M.y], r[10] == 0x3E00, P.polls - p0)
+    r = call('tmsetl', r0=D, r1=0, r10=0x3E00)
+    check(a == (2, True, True, 40) and r[0] == 3 and r[10] == 0x3E00 and not m.pi_on,
+          'a Pi that does not answer: TMPOLL gives R0 = 2 after the 40 looks at +18, the pointer where it was; TMSETL gives R0 = 3; the stack balanced, the card off: %s' % (a,))
+    P.dead = False
+    m.pi_replies.extend([b'\x02\x00\x08', b'\x00\x00\x08'] + [b'\x00\x00\x09'] * 4)
+    r = call('tmsetl', r0=D, r1=0)
+    check(r[0] == 0 and m.rw(D + 10) == 1 and len(m.pi_sent) == 4 + 1 + 6 and not P.errors, 'TMSETL through the ports: settled after six replies, the left button taken as held: R0 = %d' % r[0])
+    m.pi_ports = None; m.pirom_msg[:] = rom0
+
+def pio():
+    """lib/pio.a99 against a MODEL of a parallel-port card (tools/sim9900.py pp_card), from the register map in PIO-NewStnd1a.pdf and the handshake
+    of the TI RS232/PIO card's own DSR (ti-rs232-card.src): a model of those as read, not a card.  PPINIT finds the card (its ROM's >AA) and refuses
+    bad arguments; PPOUT follows the DSR's order (output, wait for TB 2 to read ready, the byte, strobe low, wait for the acknowledgement, strobe
+    high), with a poll limit (0 meaning 65,536) at each wait, either sense of TB 2, and the no-handshake flag; PPIN the same for reading; PPSTAT and
+    PPCTL; other bases and ports; and what a caller may rely on."""
+    import asmharness
+    c = build('tests/apps/pptest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'pptest', 'kernel.equ'))
+    syms.update(asmharness.symbols(os.path.join(ROOT, 'build', 'pptest', 'pp.equ')))
+    m = sim9900.Machine(c)
+    m.pp_card = True
+    m.presses, m.toggles, end = sim9900.schedule([])
+    cpu = sim9900.CPU(m)
+    cpu.pc = m.rw(m.rw(0x6006) + 2)
+    while m.insns < 100 * sim9900.VSYNC_INSNS:
+        cpu.step()
+    n = 0
+    while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+        cpu.step(); n += 1
+    call = lambda name, **r: asmharness.call(m, cpu, syms[name], {int(k[1:]): v & 0xFFFF for k, v in r.items()})
+    D = syms['appram']
+    SENT = 0x5A
+
+    def reset(**kw):
+        m.pp_card = True; m.pp_base = 0x1300; m.pp_port = 0x5000; m.pp_header = True
+        m.pp_on = False; m.pp_dir = 0; m.pp_strobe = 1; m.pp_spare = 0; m.pp_ctl = {10: 0, 12: 0, 13: 0}; m.pp_latch = 0
+        m.pp_hs_seq = [1]; m.pp_ready_level = 1; m.pp_hs_reads = 0; m.pp_last_tb2 = None; m.pp_ack = m.pp_po = m.pp_sel = m.pp_err = 0
+        m.pp_in = []; m.pp_sent = []; m.pp_log = []; m.pp_errors = []
+        for k, v in kw.items():
+            setattr(m, k, v)
+    def init(base=0x1300, port=0x5000, polls=50, flags=0, **kw):
+        reset(**kw)
+        for i in range(16):
+            m.wb(D + i, SENT)
+        r = call('ppinit', r0=D, r1=base, r2=port, r3=polls, r4=flags)
+        return r[0]
+    def hs(seq, level=1):
+        m.pp_hs_seq = seq; m.pp_ready_level = level; m.pp_hs_reads = 0; m.pp_last_tb2 = None; m.pp_log = []
+    def out(b, seq=(1, 0)):
+        hs(list(seq))
+        return call('ppout', r0=D, r1=b << 8)[0]
+
+    # PPINIT
+    r = init()
+    check(r == 0 and [m.rw(D + 2 * i) for i in range(4)] == [0x1300, 0x5000, 50, 0] and not m.pp_on
+          and m.pp_log == [('rom', 1), ('dir', 0), ('strobe', 1), ('rom', 0)] and m.pp_strobe == 1 and m.pp_dir == 0 and m.pp_errors == [],
+          'PPINIT finds the card at >1300 (R0 = %d), fills in the descriptor, makes the port an output with the strobe high (as the TI DSR\'s power-up and CLOSE leave it), and leaves the ROM off: %s' % (r, m.pp_log))
+    bad = []
+    for kw in (dict(base=0x1301), dict(base=0x0FFE), dict(base=0x2000), dict(port=0x5001), dict(port=0x4FFE), dict(port=0x6000), dict(flags=8), dict(flags=0xFFFF)):
+        m.pp_log = []
+        r = init(**kw)
+        if r != 3 or any(m.rb(D + i) != SENT for i in range(16)) or m.pp_log:
+            bad.append((kw, r))
+    check(not bad, 'PPINIT refuses a base or port that is odd or out of range and flags over 7 (R0 = 3), touching nothing and not looking at the card: %s' % bad)
+    r1 = init(pp_card=False); r2 = init(pp_header=False)
+    check(r1 == 1 and r2 == 1 and not m.pp_on, 'no card, or a card whose ROM has no >AA header: R0 = %d and %d, the ROM off' % (r1, r2))
+    r = init(base=0x1500, port=0x5002, pp_base=0x1500, pp_port=0x5002)
+    check(r == 0 and m.rw(D) == 0x1500 and m.rw(D + 2) == 0x5002, 'PPINIT at another base (>1500) and port (>5002) finds the card there: R0 = %d' % r)
+    r = init(base=0x1300, port=0x5000, pp_base=0x1500)
+    check(r == 1, 'and finds nothing at >1300 when the card answers at >1500: R0 = %d' % r)
+
+    # PPOUT
+    init()
+    msg = bytes([0x41, 0x00, 0xFF, 0x80, 0x01, 0x7F, 0x55, 0xAA])
+    res = []
+    for b in msg:
+        res.append(out(b))
+        if b == 0x41:
+            first = list(m.pp_log)
+    check(res == [0] * len(msg) and bytes(m.pp_sent) == msg and m.pp_errors == [] and m.pp_strobe == 1 and not m.pp_on,
+          'PPOUT sends %d bytes (0, FF, 80, 01, 7F, 55, AA among them): R0 all 0, each seen once at the strobe, in order, the strobe high and the ROM off after, no violations: %s' % (len(msg), m.pp_errors))
+    check(first == [('rom', 1), ('dir', 0), ('tb', 2, 1), ('data', 0x41), ('strobe', 0), ('tb', 2, 0), ('strobe', 1), ('rom', 0)],
+          'one byte, in the TI DSR\'s order: ROM on, output, TB 2 reads ready, the byte on the data lines, strobe low, TB 2 reads acknowledged, strobe high, ROM off: %s' % first)
+    init(polls=50)
+    hs([0, 0, 0, 1, 1, 0])
+    r = call('ppout', r0=D, r1=0x4200)
+    check(r[0] == 0 and m.pp_sent == [0x42] and m.pp_hs_reads == 6 and m.pp_errors == [], 'not ready for three polls, then ready, then not acknowledged for one poll: it waits at both ends and sends (%d reads, R0 = %d)' % (m.pp_hs_reads, r[0]))
+    init(polls=5); hs([0])
+    r = call('ppout', r0=D, r1=0x4200)
+    check(r[0] == 1 and m.pp_sent == [] and m.pp_hs_reads == 5 and ('data', 0x42) not in m.pp_log and ('strobe', 0) not in m.pp_log and not m.pp_on,
+          'never ready, 5 polls allowed: R0 = 1 after exactly %d polls, nothing written or strobed, ROM off' % m.pp_hs_reads)
+    init(polls=5); hs([1])
+    r = call('ppout', r0=D, r1=0x4200)
+    check(r[0] == 2 and m.pp_sent == [0x42] and m.pp_hs_reads == 6 and m.pp_strobe == 1 and not m.pp_on and m.pp_errors == [],
+          'ready but never acknowledged: R0 = 2 after the ready poll and exactly 5 acknowledgement polls (%d reads), the byte was presented once and the strobe is high again' % m.pp_hs_reads)
+    init(flags=4); hs([1])
+    r = call('ppout', r0=D, r1=0x4300)
+    check(r[0] == 0 and m.pp_log == [('rom', 1), ('dir', 0), ('tb', 2, 1), ('data', 0x43), ('strobe', 0), ('strobe', 1), ('rom', 0)] and m.pp_errors == [],
+          'flag >0004 (no handshake): the strobe is pulsed with no wait for an acknowledgement: %s' % m.pp_log)
+    init(polls=0); hs([0] * 65535 + [1, 0])
+    r = call('ppout', r0=D, r1=0x4300)
+    a = (r[0], m.pp_hs_reads, list(m.pp_sent))
+    init(polls=0); hs([0])
+    r = call('ppout', r0=D, r1=0x4300)
+    b2 = (r[0], m.pp_hs_reads, list(m.pp_sent))
+    init(polls=0); hs([1])
+    r = call('ppout', r0=D, r1=0x4300)
+    b3 = (r[0], m.pp_hs_reads, list(m.pp_sent))
+    check(a == (0, 65537, [0x43]) and b2 == (1, 65536, []) and b3 == (2, 65537, [0x43]),
+          'a poll limit of 0 means 65,536 at each wait: ready on the 65,536th poll still sends (%s); never ready gives up after exactly that many (%s); never acknowledged likewise (%s)' % (a, b2, b3))
+    init(flags=2, polls=50); hs([1, 1, 0, 1], level=0)
+    r = call('ppout', r0=D, r1=0x4400)
+    check(r[0] == 0 and m.pp_sent == [0x44] and m.pp_hs_reads == 4 and m.pp_errors == [], 'flag >0002 (TB 2 reads 0 when ready): waits through two 1s, sends on the 0, takes the next 1 as the acknowledgement (%d reads)' % m.pp_hs_reads)
+    init(flags=2, polls=4); hs([1], level=0)
+    r = call('ppout', r0=D, r1=0x4400)
+    check(r[0] == 1 and m.pp_sent == [] and m.pp_hs_reads == 4, 'and gives up the same way with TB 2 stuck at 1 (R0 = %d, %d polls)' % (r[0], m.pp_hs_reads))
+    init(base=0x1500, port=0x5002, pp_base=0x1500, pp_port=0x5002)
+    res = [out(v) for v in (0x31, 0x32)]
+    check(res == [0, 0] and m.pp_sent == [0x31, 0x32] and m.pp_errors == [], 'another base (>1500) and data port (>5002): bytes arrive (%s)' % m.pp_sent)
+    m.pp_in = [0x21, 0x22]; hs([1])
+    ra = call('ppin', r0=D, r1=0); hs([1]); rb2 = call('ppin', r0=D, r1=0)
+    check(ra[1] == 0x2100 and rb2[1] == 0x2200 and m.pp_errors == [], 'and PPIN reads from that port too (%x, %x)' % (ra[1], rb2[1]))
+    # an even and an odd poll limit at every wait: each must give up after exactly that many polls (a loop that steps by 2 would miss an odd one)
+    bad = []
+    for polls in (4, 5, 1, 2):
+        init(polls=polls); hs([0]); r = call('ppout', r0=D, r1=0x4200); a = (r[0], m.pp_hs_reads)
+        init(polls=polls); hs([1]); r = call('ppout', r0=D, r1=0x4200); b = (r[0], m.pp_hs_reads)
+        init(polls=polls); m.pp_in = [1]; hs([0]); r = call('ppin', r0=D); c = (r[0], m.pp_hs_reads)
+        if a != (1, polls) or b != (2, polls + 1) or c != (1, polls):
+            bad.append((polls, a, b, c))
+    check(not bad, 'a poll limit of 1, 2, 4 and 5 gives up after exactly that many polls at each of the three waits (even and odd): %s' % bad)
+
+    # PPIN
+    init(); m.pp_in = [0x12, 0xFE, 0x00]; hs([1])
+    r = call('ppin', r0=D, r1=0xFFFF)
+    one = list(m.pp_log)
+    res = [r]
+    for i in range(3):
+        hs([1]); res.append(call('ppin', r0=D, r1=0xFFFF))
+    check([x[1] for x in res] == [0x1200, 0xFE00, 0x0000, 0xFF00] and all(x[0] == 0 for x in res) and m.pp_errors == [] and m.pp_dir == 0 and m.pp_strobe == 1 and not m.pp_on,
+          'PPIN returns R0 = 0 and the byte in the high byte, 0 in the low, whatever R1 held (%s); an empty port reads >FF; the port is an output again, the strobe high, the ROM off' % [hex(x[1]) for x in res])
+    check(one == [('rom', 1), ('dir', 1), ('strobe', 0), ('tb', 2, 1), ('in', 0x12), ('strobe', 1), ('dir', 0), ('rom', 0)],
+          'one read, in the TI DSR\'s order: ROM on, input, strobe low (ready to receive), TB 2 reads a byte is there, the read, strobe high, output again, ROM off: %s' % one)
+    init(polls=5); m.pp_in = [0x77]; hs([0])
+    r = call('ppin', r0=D, r1=0xFFFF)
+    check(r[0] == 1 and r[1] == 0 and m.pp_in == [0x77] and m.pp_hs_reads == 5 and m.pp_strobe == 1 and not m.pp_on and m.pp_errors == [],
+          'no byte comes, 5 polls allowed: R0 = 1, R1 = 0 after exactly %d polls, the port not read, the strobe high again' % m.pp_hs_reads)
+    init(flags=4); m.pp_in = [0x5A]; hs([0])
+    r = call('ppin', r0=D, r1=0xFFFF)
+    check(r[0] == 0 and r[1] == 0x5A00 and m.pp_log == [('rom', 1), ('dir', 1), ('in', 0x5A), ('dir', 0), ('rom', 0)] and m.pp_hs_reads == 0 and m.pp_errors == [],
+          'flag >0004: PPIN just reads, with no handshake: %s' % m.pp_log)
+    init(flags=2); m.pp_in = [0x66]; hs([1, 1, 0], level=0)
+    r = call('ppin', r0=D, r1=0)
+    check(r[0] == 0 and r[1] == 0x6600 and m.pp_hs_reads == 3 and m.pp_errors == [], 'flag >0002: PPIN waits for TB 2 to read 0 (%d polls)' % m.pp_hs_reads)
+
+    # PPSTAT
+    bad = []
+    for flags in (0, 1):
+        for bits in range(32):
+            init(flags=flags)
+            m.pp_hs_seq = [bits & 1]; m.pp_ack = bits >> 1 & 1; m.pp_po = bits >> 2 & 1; m.pp_sel = bits >> 3 & 1; m.pp_err = bits >> 4 & 1; m.pp_log = []
+            r = call('ppstat', r0=D)
+            want = (0x80 if bits & 1 else 0) | (0x40 if bits & 2 else 0)
+            if flags:
+                want |= (0x20 if bits & 4 else 0) | (0x10 if bits & 8 else 0) | (0x08 if bits & 16 else 0)
+            reads = [e[1] for e in m.pp_log if e[0] == 'tb']
+            if r[1] != want or m.pp_on or (flags == 0 and reads != [2, 3]) or (flags == 1 and reads != [2, 3, 8, 9, 11]):
+                bad.append((flags, bits, hex(r[1]), hex(want), reads))
+    check(not bad, 'PPSTAT over every combination of the five status lines, both modes: TB 2 >80, TB 3 >40, and with the enhanced flag TB 8 >20, TB 9 >10, TB 11 >08, and the standard mode never reads TB 8, 9 or 11 (%d mismatches %s)' % (len(bad), bad[:1]))
+
+    # PPCTL
+    bad = []
+    for flags in (0, 1):
+        for bits in range(32):
+            init(flags=flags); m.pp_log = []; m.pp_sent = []
+            call('ppctl', r0=D, r1=bits)
+            want_ctl = {10: bits >> 1 & 1, 12: bits >> 2 & 1, 13: bits >> 3 & 1} if flags else {10: 0, 12: 0, 13: 0}
+            wrote = [e for e in m.pp_log if e[0] in ('ctl', 'bit')]
+            if m.pp_ctl != want_ctl or m.pp_strobe != (bits & 1) or m.pp_spare != (bits >> 4 & 1) or m.pp_on or (flags == 0 and wrote):
+                bad.append((flags, bits, m.pp_ctl, m.pp_strobe, m.pp_spare))
+    check(not bad, 'PPCTL over every combination, both modes: strobe (bit 2) and spare out (bit 3) always, auto linefeed, initialise and select printer (bits 10, 12, 13) only with the enhanced flag, each line high or low as asked, ROM off (%d mismatches %s)' % (len(bad), bad[:1]))
+    init(); hs([1, 0])
+    r = call('ppout', r0=D, r1=0x5A00, r10=0x1234, r13=0x2345, r14=0x3456, r15=0x4567)
+    check(r[10] == 0x1234 and r[13] == 0x2345 and r[14] == 0x3456 and r[15] == 0x4567 and not m.pp_on and not m.dsr_on and not m.pi_on,
+          'PPOUT keeps R10 and up, and leaves every card off')
+
+def powerup():
+    """A real TI's RAM is not zero at power-up (SAMS pages and the 32K alike): with the simulator's SIM_RANDOM_RAM filling all of it with noise,
+    slot A (>2000-3FFF, so all of APPRAM) is zero when the application starts, as the loader's comment and the guide promise.  1.43.0 and
+    before cleared only >2000-2FFF (a count of >0800 words for 8K), so >3000-3EFF, about half of APPRAM, kept the noise (found through
+    F18PAINT 2.2.4's PicoPEB report)."""
+    c = build('hello')
+    bad = []
+    for seed in ('3', '41', '977'):
+        os.environ['SIM_RANDOM_RAM'] = seed
+        try:
+            m = sim9900.Machine(c)
+        finally:
+            del os.environ['SIM_RANDOM_RAM']
+        m.presses, m.toggles, end = sim9900.schedule([])
+        cpu = sim9900.CPU(m)
+        cpu.pc = m.rw(m.rw(0x6006) + 2)
+        n = 0
+        while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 60 * sim9900.VSYNC_INSNS:
+            cpu.step(); n += 1
+        app = [a for a in range(0x2300, 0x3F00) if m.rb(a)]
+        if n >= 60 * sim9900.VSYNC_INSNS or app:
+            bad.append((seed, len(app), [hex(a) for a in app[:3]]))
+    check(not bad, 'with RAM full of noise at power-up (three seeds), every byte of >2300-3EFF (APPRAM and up) is zero when the application starts: %s' % bad)
+
+
+def vshow():
+    """VMODE with VODOFF leaves the display off (VR1 bit >40 clear, everything else as without it); VSHOW turns it on with the mode's own VR1,
+    VHIDE off again; in an F18A kernel and in a V9938 kernel.  For a program that sets a mode, draws, and shows the finished screen at once
+    (F18PAINT 2.2.2 had to switch the display off by hand after VMODE to hide its half-made tables)."""
+    import asmharness
+    res = []
+    for app, v99 in (('tests/apps/pptest', False), ('tests/apps/v99test', True)):
+        c = build(app)
+        name = os.path.basename(app)
+        syms = asmharness.symbols(os.path.join(ROOT, 'build', name, 'kernel.equ'))
+        m = sim9900.Machine(c, v9938=v99)
+        m.presses, m.toggles, end = sim9900.schedule([])
+        cpu = sim9900.CPU(m)
+        cpu.pc = m.rw(m.rw(0x6006) + 2)
+        while m.insns < 100 * sim9900.VSYNC_INSNS:
+            cpu.step()
+        n = 0
+        while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 400000:
+            cpu.step(); n += 1
+        call = lambda nm, **r: asmharness.call(m, cpu, syms[nm], {int(k[1:]): v & 0xFFFF for k, v in r.items()})
+        for mode, opt in ((syms['vmgm1'], syms['vospr'] + syms['vos16']), (syms['vmt40'], 0), (syms['vmgm2'], syms['vosmg'])):
+            call('vmode', r0=mode, r1=opt)
+            on = m.vregs[1]
+            call('vmode', r0=mode, r1=opt + syms['vodoff'])
+            off = m.vregs[1]
+            regs_off = list(m.vregs[:8])
+            call('vshow')
+            shown = m.vregs[1]
+            call('vhide')
+            hid = m.vregs[1]
+            call('vshow')
+            res.append((name, mode, on, off, shown, hid, on & 0x40 and off == on & 0xBF and shown == on and hid == off and regs_off[2:8] == list(m.vregs[2:8])))
+    bad = [r for r in res if not r[-1]]
+    check(not bad and len(res) == 6, 'VODOFF leaves VR1\'s display bit clear and the rest as without it; VSHOW gives the mode\'s own VR1, VHIDE takes the bit off again: three modes, F18A and V9938 kernels: %s' % [tuple(hex(x) if isinstance(x, int) else x for x in r[:6]) for r in bad])
+
+
+def tipimsg():
+    """lib/tipimsg.a99 against a MODEL of the TIPI's four ports and the Pi's side of the exchange (tools/tipiports.py, from the TIPI's DSR
+    source, hardware/dsr/tipi-io.a99): a model of that reading, not of the card.  TPFIND finds the card and tells the hardware build's
+    ROM from any other; TPSEND and TPRECV step through the exchange as the DSR does (a reset, the alternating control values, the length
+    and the bytes), keep only what fits, give up after exactly the looks allowed, and leave the exchange so that the next one works."""
+    import asmharness, tipiports, random
+    c = build('tests/apps/tptest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'tptest', 'kernel.equ'))
+    syms.update(asmharness.symbols(os.path.join(ROOT, 'build', 'tptest', 'tp.equ')))
+    m = sim9900.Machine(c)
+    m.pi_card = True; m.pi_msg = True
+    m.presses, m.toggles, end = sim9900.schedule([])
+    cpu = sim9900.CPU(m)
+    cpu.pc = m.rw(m.rw(0x6006) + 2)
+    while m.insns < 100 * sim9900.VSYNC_INSNS:
+        cpu.step()
+    n = 0
+    while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+        cpu.step(); n += 1
+    call = lambda name, **r: asmharness.call(m, cpu, syms[name], {int(k[1:]): v & 0xFFFF for k, v in r.items()})
+    rom0 = bytes(m.pirom_msg)
+    B = syms['appram']
+    def ports(**kw):
+        m.pirom_msg[:] = rom0
+        m.pi_sent.clear(); m.pi_replies.clear(); m.pi_mouse = None
+        return tipiports.TipiPorts(**kw).attach(m)
+
+    # TPFIND
+    P = ports()
+    r = call('tpfind', r0=0)
+    check(r[0] == 0x1000 and r[1] == 0 and not m.pi_on, 'TPFIND finds the TIPI at >1000 (R0 = >%04X) and knows its ROM\'s recvmsg as the hardware build\'s (R1 = %d); the card off' % (r[0], r[1]))
+    m.pirom_msg[:] = rom0; m.pi_ports = None
+    r1 = call('tpfind', r0=0)
+    save = bytes(m.pirom_msg[0x10:0x12]); res = []
+    for v in (0x4011, 0x3FFE, 0x5FF0, 0):
+        m.pirom_msg[0x10:0x12] = v.to_bytes(2, 'big'); res.append(call('tpfind', r0=0)[:2])
+    m.pirom_msg[0x10:0x12] = save
+    check(r1[:2] == [0x1000, 1] and all(x == [0x1000, 1] for x in res), 'a ROM whose recvmsg is other code, or whose word at >4010 is odd, below the ROM or too near its end: found, R1 = 1 (use the ROM\'s routines): %s %s' % (r1[:2], res))
+    P = ports()
+    a = int.from_bytes(m.pirom_msg[0x10:0x12], 'big') - 0x4000
+    m.pirom_msg[a + 12:a + 14] = (0x1000).to_bytes(2, 'big')        # the wait left out (NOP), as in the DSR's emulation build
+    r3 = call('tpfind', r0=0)
+    m.pirom_msg[:] = rom0; m.pi_ports = None
+    check(r3[:2] == [0x1000, 1], 'a ROM with the hardware build\'s ports but the wait left out (a NOP for its JNE): R1 = 1, not ours to drive (%s)' % r3[:2])
+    m.pi_card = False
+    writes = []; orig = m.cru_write
+    m.cru_write = lambda bit, v: (writes.append(bit), orig(bit, v))[1]
+    r = call('tpfind', r0=0)
+    m.cru_write = orig
+    m.pi_card = True
+    r2 = call('tpfind', r0=0x1100)
+    check(r[0] == 0 and 0xF00 not in writes and r2[0] == 0, 'no TIPI: R0 = 0, the SAMS\'s CRU bit never touched; and looking from >1100 finds none above the card at >1000 (R0 = %d)' % r2[0])
+
+    # TPSEND
+    rnd = random.Random(5)
+    bad = []
+    for msg in (b'', b'\x20', bytes(range(256)), bytes(rnd.getrandbits(8) for _ in range(300))):
+        P = ports()
+        for i, b in enumerate(msg):
+            m.wb(B + i, b)
+        r = call('tpsend', r0=0x1000, r1=B, r2=len(msg), r3=1000)
+        want = [0xF1] + [0x02 if i % 2 == 0 else 0x03 for i in range(len(msg) + 2)]
+        if r[0] != 0 or m.pi_sent != [msg] or P.errors or P.steps != want or m.pi_on:
+            bad.append((len(msg), r[0], P.errors[:2], P.steps[:6]))
+    check(not bad, 'TPSEND sends 0, 1, 256 and 300 bytes: a reset, then >02 and >03 in turn for the two length bytes and each byte; the Pi gets each message whole; the card off: %s' % bad)
+
+    # TPRECV
+    bad = []
+    for rep in (b'', b'abc', bytes(rnd.getrandbits(8) for _ in range(300))):
+        P = ports()
+        m.pi_replies.append(rep)
+        for i in range(320):
+            m.wb(B + i, 0x5A)
+        r = call('tprecv', r0=0x1000, r1=B, r2=310, r3=1000)
+        got = bytes(m.rb(B + i) for i in range(len(rep)))
+        want = [0xF1] + [0x06 if i % 2 == 0 else 0x07 for i in range(len(rep) + 2)]
+        if r[0] != 0 or r[1] != len(rep) or got != rep or m.rb(B + len(rep)) != 0x5A or P.errors or P.steps != want or P.leftover() or m.pi_on:
+            bad.append((len(rep), r[:2], P.errors[:2], P.steps[:6]))
+    check(not bad, 'TPRECV receives 0, 3 and 300 bytes: a reset, then >06 and >07 in turn; R0 = 0, R1 = the length, the bytes in the buffer and nothing after them; the card off: %s' % bad)
+    res = []
+    for rep, mx in ((bytes(range(1, 11)), 3), (b'\x01\x02\x03\x04', 3), (b'hello', 0)):
+        P = ports()
+        m.pi_replies.append(rep)
+        for i in range(16):
+            m.wb(B + i, 0x5A)
+        r = call('tprecv', r0=0x1000, r1=B, r2=mx, r3=1000)
+        kept = bytes(m.rb(B + i) for i in range(16))
+        res.append(r[0] == 2 and r[1] == mx and kept[:mx] == rep[:mx] and all(x == 0x5A for x in kept[mx:]) and P.leftover() == 0 and not P.errors)
+        m.pi_replies.append(b'\x09')
+        r = call('tpsend', r0=0x1000, r1=B, r2=1, r3=1000)
+        r2 = call('tprecv', r0=0x1000, r1=B + 32, r2=4, r3=1000)
+        res.append(r[0] == 0 and r2[:2] == [0, 1] and m.rb(B + 32) == 9 and not P.errors)
+    check(all(res), 'a reply longer than the buffer (10 bytes for 3, 4 for 3, 5 for 0): R0 = 2, R1 = what was kept, nothing written past it, the rest read and dropped, and the next send and receive work: %s' % res)
+
+    # time limits
+    res = []
+    for lim in (1, 2, 5, 50):
+        P = ports(dead=True)
+        p0 = P.polls; r = call('tpsend', r0=0x1000, r1=B, r2=1, r3=lim); a = (r[0], P.polls - p0)
+        p0 = P.polls; r = call('tprecv', r0=0x1000, r1=B, r2=3, r3=lim); b = (r[0], r[1], P.polls - p0)
+        res.append((lim, a, b, m.pi_on))
+    check(all(a == (1, lim) and b == (1, 0, lim) and not on for lim, a, b, on in res), 'a Pi that never answers: TPSEND and TPRECV give R0 = 1 after exactly the looks allowed (1, 2, 5, 50), the card off: %s' % res)
+    slow = lambda k: 300000 if k == 0 else 40
+    P = ports(delay=slow); p0 = P.polls
+    r = call('tpsend', r0=0x1000, r1=B, r2=1, r3=0)
+    a = (r[0], P.polls - p0 > 65536)
+    P = ports(delay=slow)
+    r = call('tpsend', r0=0x1000, r1=B, r2=1, r3=0xFFFF)
+    check(a == (0, True) and r[0] == 1, 'a limit of 0 waits as long as it takes (a reset answered after more than 65,536 looks: R0 = %d), and 65,535 gives up first (R0 = %d)' % (a[0], r[0]))
+    P = ports(die_after=5)
+    for i in range(10):
+        m.wb(B + i, i + 1)
+    r = call('tpsend', r0=0x1000, r1=B, r2=10, r3=200)
+    P.die_after = None
+    r2 = call('tpsend', r0=0x1000, r1=B, r2=10, r3=200)
+    check(r[0] == 1 and r2[0] == 0 and m.pi_sent == [bytes(range(1, 11))] and not P.errors, 'a Pi that stops answering in the middle of a message: R0 = 1; when it answers again the next message goes through whole (the reset puts both ends in step): %s' % m.pi_sent)
+    P = ports(die_after=6)
+    m.pi_replies.append(bytes(range(1, 11)))
+    r = call('tprecv', r0=0x1000, r1=B, r2=10, r3=200)
+    check(r[0] == 1 and r[1] == 3 and [m.rb(B + i) for i in range(3)] == [1, 2, 3], 'one that stops part way through a reply: R0 = 1, R1 = the 3 bytes kept before it stopped (%s)' % r[:2])
+
+    # what a caller may rely on
+    keep = []
+    for name, kw in (('tpsend', dict(r1=B, r2=3)), ('tprecv', dict(r1=B, r2=3))):
+        for dead in (False, True):
+            P = ports(dead=dead); m.pi_replies.append(b'\x01\x02\x03\x04')
+            r = call(name, r0=0x1000, r3=100, r4=0x4444, r5=0x5555, r6=0x6666, r10=0x3E00, r13=0x1313, r14=0x1414, r15=0x1515, **kw)
+            keep.append(r[3] == 100 and r[4:7] == [0x4444, 0x5555, 0x6666] and r[10] == 0x3E00 and r[13:16] == [0x1313, 0x1414, 0x1515])
+    check(all(keep), 'TPSEND and TPRECV keep R3-R6, R10 (the stack balanced) and up, whether the Pi answers or not: %s' % keep)
+    m.pi_ports = None; m.pirom_msg[:] = rom0
+
+
+def sermouse():
+    """lib/sermouse.a99 against a MODEL of a TMS9902 with a Microsoft serial mouse on it (tools/sermodel.py, from F18PAINT's tests): a model
+    of the description (Stuart Conner's driver, Nouspikel, MAME's tms9902), not of a chip.  SMINIT's set-up sequence, the ports it tries,
+    the cards it finds and the arguments it refuses; SMPOLL against a Python model of the pointer over packets read a byte at a time, as
+    they come, at full and half speed, clamped; an overrun dropping its packet; SMWAIT ending at the frame's end or its limit; SMOFF; and
+    what a caller may rely on."""
+    import asmharness, sermodel
+    c = build('tests/apps/smtest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'smtest', 'kernel.equ'))
+    syms.update(asmharness.symbols(os.path.join(ROOT, 'build', 'smtest', 'sm.equ')))
+    m = sim9900.Machine(c)
+    m.presses, m.toggles, end = sim9900.schedule([])
+    cpu = sim9900.CPU(m)
+    cpu.pc = m.rw(m.rw(0x6006) + 2)
+    while m.insns < 100 * sim9900.VSYNC_INSNS:
+        cpu.step()
+    n = 0
+    while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+        cpu.step(); n += 1
+    call = lambda name, **r: asmharness.call(m, cpu, syms[name], {int(k[1:]): v & 0xFFFF for k, v in r.items()})
+    D = syms['appram']
+    SENT = 0x5A
+    base_read = m.cru_read
+
+    def wait(k):
+        t = m.insns + k
+        while m.insns < t:
+            cpu.step()
+    def mouse(**kw):
+        m.cru_read = base_read
+        ms = sermodel.SerialMouse(**kw)
+        ms.attach(m)
+        return ms
+    def init(xmax=255, ymax=191, x=100, y=50, port=1):
+        for i in range(32):
+            m.wb(D + i, SENT)
+        return call('sminit', r0=D, r1=xmax, r2=ymax, r3=x, r4=y, r5=port)[0]
+    w = lambda o: m.rw(D + o)
+
+    # SMINIT
+    ms = mouse()
+    r = init()
+    seq = [e for e in ms.log if e[0] in (31, 13, 16)]
+    check(r == 0 and [w(0), w(2), w(4), w(6), w(8), w(10)] == [0x1300, 0x1340, 100, 50, 255, 191] and all(w(o) == 0 for o in range(12, 30, 2))
+          and ms.rts and not ms.rom_on and ms.rom_off_access == 0,
+          'SMINIT finds the mouse on port 1 (R0 = %d): card >1300, 9902 >%04X, the pointer and its limits, the rest clear; the mouse powered, the card\'s ROM on only while the chip was used' % (r, w(2)))
+    check(ms.loads() == [(0x82, 8), (0x1A0, 12)] and seq == [(31, 1), (13, 0), (16, 1)] and ms.log[0] == (31, 1) and ms.log[-1][0] in (16, 18),
+          'the set-up is Conner\'s: reset (bit 31), the control register >82 (8 bits), the interval register skipped (bit 13), both rates >1A0 (12 bits), then /RTS on (bit 16): %s %s' % (ms.loads(), seq))
+    bad = []
+    for kw in (dict(xmax=0x4000), dict(ymax=0x4000), dict(x=256), dict(y=192), dict(port=5), dict(port=0xFFFF), dict(x=0xFFFF)):
+        ms = mouse()
+        a = dict(xmax=255, ymax=191, x=100, y=50, port=1); a.update(kw)
+        r = init(**a)
+        if r != 3 or any(m.rb(D + i) != SENT for i in range(32)) or ms.log or ms.rom_on:
+            bad.append((kw, r))
+    check(not bad, 'SMINIT refuses a limit over 16,383, a start out of range and a port over 4 (R0 = 3), touching nothing: %s' % bad)
+    ms = mouse(); r1 = init(x=255, y=191); ms = mouse(); r2 = init(x=0, y=0, xmax=0, ymax=0)
+    check(r1 == 0 and r2 == 0, 'a start on the limits is allowed (255,191 of 255,191; 0,0 of 0,0): R0 = %d, %d' % (r1, r2))
+    m.tifdc = None; m.cru_read = base_read
+    r = init()
+    check(r == 1, 'no card at >1300: R0 = %d' % r)
+    ms = mouse(answers=False)
+    r = init()
+    check(r == 2 and w(2) == 0 and not ms.rts and not ms.rom_on, 'a card with nothing on port 1: R0 = %d, +2 = 0, its power off again, the card off' % r)
+    ms = mouse(port=2)
+    r = init(port=0)
+    p1 = [e for e in ms.other_log if e[0] == 0x20 + 16]
+    check(r == 0 and w(2) == 0x1380 and ms.rts and p1 == [(0x30, 1), (0x30, 0)], 'port 0 tries port 1 (powered, no answer, powered off) then port 2, and finds the mouse there: R0 = %d, >%04X, %s' % (r, w(2), p1))
+    ms = mouse(port=2)
+    r = init(port=1)
+    check(r == 2 and ms.log == [], 'port 1 asked for, the mouse on port 2: not found (R0 = %d), port 2 not touched' % r)
+    res = []
+    for port, card, uart in ((2, 0x1300, 2), (3, 0x1500, 1), (4, 0x1500, 2)):
+        ms = mouse(card=card, port=uart)
+        r = init(port=port)
+        res.append((port, r, hex(w(0)), hex(w(2))))
+    check(res == [(2, 0, '0x1300', '0x1380'), (3, 0, '0x1500', '0x1540'), (4, 0, '0x1500', '0x1580')], 'ports 2, 3 and 4: the second 9902 of the card at >1300, the first and second of a card at >1500: %s' % res)
+
+    # SMPOLL against a model of the pointer, a byte at a time as they come
+    class P:
+        def __init__(s, x, y, xm, ym, half=False):
+            s.x, s.y, s.xm, s.ym, s.half, s.ax, s.ay, s.b, s.rep = x, y, xm, ym, half, 0, 0, 0, 0
+        def pkt(s, dx, dy, l, r):
+            def step(v, acc):
+                if not s.half:
+                    return v, acc
+                t = acc + v
+                st = t >> 1
+                return st, t - 2 * st
+            dx, s.ax = step(dx, s.ax); dy, s.ay = step(dy, s.ay)
+            s.x = min(max(s.x + dx, 0), s.xm); s.y = min(max(s.y + dy, 0), s.ym)
+            s.b = (1 if l else 0) | (2 if r else 0)
+        def report(s):
+            new = s.b & ~s.rep; s.rep = s.b
+            return [s.x, s.y, s.b, new]
+    import random
+    rnd = random.Random(11)
+    for half in (False, True):
+        ms = mouse(); init(xmax=300, ymax=99, x=150, y=40)
+        if half:
+            m.ww(D + 16, 1)
+        M = P(150, 40, 300, 99, half)
+        bad = None
+        steps = [(5, -3, 1, 0), (-128, 127, 0, 1), (127, -128, 1, 1), (0, 0, 0, 0), (-1, -1, 1, 0), (1, 1, 0, 0), (64, -65, 0, 1), (-64, 63, 1, 1)]
+        steps += [(rnd.randrange(-128, 128), rnd.randrange(-128, 128), rnd.random() < 0.5, rnd.random() < 0.5) for _ in range(120)]
+        for i, (dx, dy, l, rb) in enumerate(steps):
+            ms.send(dx, dy, l, rb)
+            for k in range(3):
+                wait(700 if k == 0 else 1350)          # between bytes, as a program polling a few times a frame does
+                r = call('smpoll', r0=D)
+                if k < 2 and r[0] != 1 and bad is None:
+                    bad = (i, k, 'a partial packet moved the pointer', r[:5])
+            M.pkt(dx, dy, l, rb)
+            want = M.report()
+            if (r[0], r[1], r[2], r[3], r[4]) != (0, *want) and bad is None:
+                bad = (i, (dx, dy, l, rb), r[:5], want)
+        check(bad is None and ms.lost == 0, 'SMPOLL over %d packets (%s speed), polled after each byte: the pointer, clamped, the buttons (1 left, 2 right) and the new presses as the model; a partial packet changes nothing: %s' % (len(steps), 'half' if half else 'full', bad))
+    r = call('smpoll', r0=D)
+    check(r[0] == 1 and r[4] == 0 and [r[1], r[2]] == [M.x, M.y] and not ms.rom_on and ms.rom_off_access == 0,
+          'nothing sent: R0 = 1, the pointer where it was, no new press; the card\'s ROM on only while SMPOLL used the chip, off after')
+
+    # an overrun: a packet whose bytes come while the first still waits is dropped; the next is read whole
+    ms = mouse(); init()
+    ms.send(10, 10, True, False)
+    wait(3 * 1350 + 200)
+    r1 = call('smpoll', r0=D)
+    ms.send(7, -3)
+    for k in range(3):
+        wait(700 if k == 0 else 1350); r2 = call('smpoll', r0=D)
+    check(ms.lost == 2 and r1[0] == 1 and [r1[1], r1[2], r1[3]] == [100, 50, 0] and r2[0] == 0 and [r2[1], r2[2]] == [107, 47],
+          'two bytes lost while the first waited (an overrun): that packet is dropped (R0 = %d, pointer %d,%d), and the next comes through whole (%d,%d)' % (r1[0], r1[1], r1[2], r2[1], r2[2]))
+    # an overrun in the middle of a packet: the first byte taken, then the second waiting and the third lost; the packet so far is dropped,
+    # so a byte without bit 6 that comes next (a Logitech mouse's fourth byte, >20 for its middle button) does not complete it
+    ms = mouse(); init()
+    ms.send(20, 20, True, False)
+    wait(700); call('smpoll', r0=D)
+    wait(1350 * 2 + 300)
+    r1 = call('smpoll', r0=D)
+    st = w(14)
+    ms.queue += [(m.insns + 100, 0x20)]; ms.queue.sort()
+    wait(700); r2 = call('smpoll', r0=D)
+    check(ms.lost == 1 and st == 0 and r1[0] == 1 and r2[0] == 1 and [r2[1], r2[2], r2[3]] == [100, 50, 0],
+          'an overrun after a packet\'s first byte drops what there is of it (state %d), and a byte without bit 6 after it moves nothing (%d,%d, buttons %d)' % (st, r2[1], r2[2], r2[3]))
+    ms = mouse(); init()
+    ms.queue += [(m.insns + 100, 0x05), (m.insns + 1500, 0x21)]; ms.queue.sort()
+    for k in range(2):
+        wait(1400); r = call('smpoll', r0=D)
+    ms.send(3, 4)
+    for k in range(3):
+        wait(700 if k == 0 else 1350); r = call('smpoll', r0=D)
+    check(r[0] == 0 and [r[1], r[2]] == [103, 54], 'bytes before a first byte (bit 6 clear) are dropped until one comes: %s' % r[1:3])
+
+    # SMWAIT
+    ms = mouse(); init()
+    while m.insns % sim9900.VSYNC_INSNS > 50:          # early in a frame, after the kernel's VSYNC has taken the frame flag,
+        cpu.step()                                     # where a program's TICK calls SMWAIT
+    while m.vstatus & 0x80:
+        cpu.step()
+    t0 = m.insns
+    ms.send(9, 9, False, True, delay=100, spacing=300)
+    r = call('smwait', r0=D, r1=0)
+    left = w(28)
+    r2 = call('smpoll', r0=D)
+    check(m.insns - t0 < 2 * sim9900.VSYNC_INSNS and left != 0 and [w(4), w(6)] == [109, 59] and r2[3] == 2 and r2[4] == 2,
+          'SMWAIT takes the bytes as they come and returns when the frame\'s interrupt line shows (after %d instructions, with looks to spare); the next SMPOLL reports the right button as a new press' % (m.insns - t0))
+    looks = []
+    orig = m.cru_read
+    m.cru_read = lambda bit: (looks.append(bit) if bit == 2 else None, 1 if bit == 2 else orig(bit))[1]
+    r = call('smwait', r0=D, r1=37)
+    m.cru_read = orig
+    check(looks.count(2) == 37 and w(28) == 0, 'with the line never low, SMWAIT ends after exactly its limit of looks (37): %d' % looks.count(2))
+
+    # SMOFF, no mouse, and what a caller may rely on
+    ms = mouse(); init()
+    call('smoff', r0=D)
+    check(not ms.rts and not ms.rom_on, 'SMOFF turns the mouse\'s power off and leaves the card off')
+    ms = mouse(answers=False); init()
+    n0 = len(ms.log)
+    r = call('smpoll', r0=D)
+    call('smoff', r0=D)
+    check(r[0] == 1 and [r[1], r[2]] == [100, 50] and len(ms.log) == n0, 'with no mouse found, SMPOLL returns R0 = 1 and SMOFF does nothing, neither touching the card')
+    ms = mouse()
+    regs = dict(r10=0x1234, r13=0x2345, r14=0x3456, r15=0x4567)
+    keep = []
+    for name, extra in (('sminit', dict(r1=255, r2=191, r3=0, r4=0, r5=1)), ('smpoll', {}), ('smwait', dict(r1=5)), ('smoff', {})):
+        a = dict(regs); a.update(extra)
+        r = call(name, r0=D, **a)
+        keep.append(r[10] == 0x1234 and r[13] == 0x2345 and r[14] == 0x3456 and r[15] == 0x4567)
+    check(all(keep) and not m.dsr_on and not ms.rom_on, 'SMINIT, SMPOLL, SMWAIT and SMOFF keep R10 and up, and leave every card off: %s' % keep)
+    m.tifdc = None; m.cru_read = base_read
+
 
 def scroll():
     """lib/scroll.a99: the scrolling tile map on layer 2.  A random map (100 x 60 tiles of random patterns and colours) is scrolled by SCRINI,
@@ -4659,8 +5312,51 @@ def gpuws():
               'the GPU program moves its 80 bytes and leaves VRAM >0000-0007 alone, with the GPU workspace at >%04X (VRAM now %s)' % (wp, bytes(m.vram[0:8]).hex()))
 
 
-GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('bitmap', bitmap), ('inflate', inflate), ('tipimouse', tipimouse), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
-          ('files', files), ('browser', browser), ('modes', modes), ('modesquit', modes_quit), ('music', music), ('rom', rom), ('realdsr', realdsr)]
+def v9938():
+    """A kernel for the V9938 (app.json "video": "v9938"; kernel/v9938.a99, video99.a99, v99det.a99): the loader finds the chip
+    by its 128K (R#14) and refuses an F18A or a 9918A; VMODE sets Graphic 4 on page 1 with sprite mode 2, and Text 2 for Text 80
+    (26 rows with VO30); V99PAL turns >0RGB into 9 bits; V99CMD and V99SND drive the command engine (HMMV, HMMC, LMMV with OR,
+    HMMM); the 14-bit routines put R#14 back to 0; no write reaches a register the V9938 lacks; a quit puts the chip back (V99OFF)."""
+    import v9938 as v99
+    c = build('tests/apps/v99test')
+    m, cpu, halt = sim9900.run(c, frames=90, v9938=True)
+    check(halt is None and m.rw(0x2018) == 1, 'the V9938 build boots on a V9938 and finds it (V99FLG = 1)')
+    v = m.vregs
+    check((v[0], v[1] & 0x7B, v[2], v[5], v[6], v[8], v[11], v[9]) == (0x06, 0x62, 0x3F, 0xFF, 0x1E, 0x28, 0x01, 0),
+          'Graphic 4: page 1 shown, sprites 16 x 16 at >0FE00 (colours >0FC00, patterns >0F000), colour 0 opaque, 192 lines (%s)' %
+          ' '.join('%02X' % x for x in (v[0], v[1], v[2], v[5], v[6], v[8], v[11], v[9])))
+    check(not m.v99.bad_regs and v[15] == 0, 'no write to a register the V9938 lacks; R#15 left 0 (%s)' % m.v99.bad_regs[:4])
+    check(m.v99.pal[1:4] == [0o700, 0o070, 0o007], 'V99PAL: >0F00 >00F0 >000F are 9-bit red, green, blue (%s)' % [oct(x) for x in m.v99.pal[1:4]])
+    img = v99.render(m)
+    red, green, blue = [list(m.v99.rgb(i)) for i in (1, 2, 3)]
+    check(img[8, 8].tolist() == red and img[23, 71].tolist() == red and img[7, 8].tolist() != red and img[24, 8].tolist() != red,
+          'HMMV filled (8, 8)-(71, 23) with colour 1')
+    check([img[44, x].tolist() for x in range(100, 104)] == [red, green, blue, list(m.v99.rgb(4))] and
+          img[45, 100].tolist() == list(m.v99.rgb(5)), 'HMMC took its first byte from CLR and three more through V99SND')
+    check(all(img[144, x].tolist() == green for x in range(16)), 'LMMV with OR drew colour 2 over colour 0')
+    check(img[94, 200].tolist() == red and img[97, 215].tolist() == red and img[98, 200].tolist() != red, 'HMMM copied 16 x 4 bytes')
+    check(img[51, 40].tolist() == blue and img[66, 55].tolist() == blue and img[50, 40].tolist() != blue,
+          'the sprite (sprite mode 2: a colour a line) is at (40, 51)')
+    for kw, what in ((dict(), 'an F18A'), (dict(f18a=False), 'a 9918A')):
+        m, cpu, halt = sim9900.run(c, frames=120, **kw)
+        check(any('NEEDS A V9938' in l for l in lines(m)), 'the V9938 build refuses %s' % what)
+    m, cpu, halt = sim9900.run(c, keys='G', frames=150, v9938=True)
+    ln = lines(m)
+    check(m.vregs[0] == 4 and m.vregs[9] & 0x80 and len(ln) == 26 and ln[1].startswith('   TEXT 2 ON A V9938'),
+          'Text 80 is the V9938\'s Text 2: 26 rows with VO30 (212 lines), and PUTS writes into the first 16K after V99WAD left R#14 at 3')
+    m, cpu, halt = sim9900.run(c, keys='G<WAIT 30>4', frames=250, v9938=True)
+    check(m.vregs[0] == 6 and v99.render(m)[8, 8].tolist() == red, 'back to Graphic 4: the picture drawn again')
+    m, cpu, halt = sim9900.run(c, keys='Q', frames=250, v9938=True)
+    want = [(8, 0x08), (10, 0), (11, 0), (14, 0), (15, 0), (16, 0), (17, 0), (18, 0), (19, 0), (23, 0), (9, 0)]
+    w = m.regwrites
+    at = [k for k in range(len(w)) if w[k:k + len(want)] == want]
+    std = [(i, v) for i, v in enumerate([0, 0, 0o161, 0o263, 0o227, 0o337, 0o622, 0o277, 0o722, 0o733, 0o661, 0o763, 0o151, 0o626, 0o666, 0o777])]
+    pw = m.v99.pal_writes
+    check(bool(at) and any(pw[k:k + 16] == std for k in range(len(pw))),
+          'a quit puts the V9938 back (V99OFF): R#8 sprites on, R#10 R#11 R#14-R#19 R#23 0, R#9 192 lines, the 9918A\'s colours')
+
+GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('bitmap', bitmap), ('inflate', inflate), ('tipimouse', tipimouse), ('tipimsg', tipimsg), ('sermouse', sermouse), ('pio', pio), ('powerup', powerup), ('vshow', vshow), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
+          ('files', files), ('browser', browser), ('modes', modes), ('modesquit', modes_quit), ('music', music), ('rom', rom), ('realdsr', realdsr), ('v9938', v9938)]
 
 if __name__ == '__main__':
     want = sys.argv[1:] or [g for g, _ in GROUPS]

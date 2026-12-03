@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import skdisk
 
 RENAMES = {'amsinit': 'amsini', 'databank': 'databk', 'modules': 'module', 'kresident': 'kres', 'dskboot': 'dskbt', 'picture': 'pictur', 'modstub': 'modstb'}
-NOTHERE = ('bitmap', 'inflate', 'tipimouse')          # lib/ includes that do not fit: the disk had 54 sectors free and they need about 120 (tipimouse's name is also too long)
+NOTKERNEL = ('v9938', 'video99', 'v99det')      # the V9938 kernel's files (docs/V9938.md): about 100 sectors the disk does not have
+NOTHERE = ('bitmap', 'inflate', 'tipimouse', 'pio', 'spmpix', 'sermouse', 'tipimsg')          # lib/ includes that do not fit: the disk had 54 sectors free and they need about 120 (tipimouse's name is also too long)
 NOTES = """SOURCES - the SAMS Kernel's sources, to read and edit on the TI.
 
 Every file is DIS/VAR 80.  Open one in the workbench: N, the name, then E.
@@ -41,10 +42,14 @@ LINEIN/A99 (lib/linein.a99) is the optional line editor.  HELLO/A99 and
 FRONT/A99 (the editor example's front module) are two programs for the
 workbench's disk.
 
-NOT HERE: lib/bitmap.a99, lib/inflate.a99 and lib/tipimouse.a99 (the optional
-drawing, DEFLATE and TIPI mouse includes): the disk has no room for them (they
-need about 130 sectors and it has 54 free after the rest).  Copy them from the
-repository.
+NOT HERE: lib/bitmap.a99, lib/inflate.a99, lib/tipimsg.a99, lib/tipimouse.a99,
+lib/sermouse.a99, lib/pio.a99 and lib/spmpix.a99 (the optional drawing,
+DEFLATE, TIPI message, TIPI mouse, serial mouse, parallel port and sprite-pixel
+includes): the disk has no room for them.  Copy them from the repository.
+
+NOT HERE: kernel/v9938.a99, video99.a99 and v99det.a99 (the V9938 build's
+files: the disk has no room for them, and the kernel is not assembled on the
+TI).  Copy them from the repository.
 
 NOT HERE: APPCFG/A99, APPNAME/A99 and APPMSG/A99.  The build writes them for
 each application from its app.json.  So the kernel cannot be assembled on the
@@ -61,7 +66,7 @@ def build(out):
     """Write the disk image to OUT; returns {disk name: text} of every file on it."""
     tmp = tempfile.mkdtemp()
     names, files = {}, []
-    srcs = (sorted(glob.glob(os.path.join(ROOT, 'kernel', '*.a99'))) + [f for f in sorted(glob.glob(os.path.join(ROOT, 'lib', '*.a99'))) if os.path.basename(f)[:-4] not in NOTHERE] +
+    srcs = ([f for f in sorted(glob.glob(os.path.join(ROOT, 'kernel', '*.a99'))) if os.path.basename(f)[:-4] not in NOTKERNEL] + [f for f in sorted(glob.glob(os.path.join(ROOT, 'lib', '*.a99'))) if os.path.basename(f)[:-4] not in NOTHERE] +
             sorted(glob.glob(os.path.join(ROOT, 'gen', '*.a99'))) +
             [os.path.join(ROOT, 'examples', 'hello', 'hello.a99'), os.path.join(ROOT, 'examples', 'editor', 'front.a99')])
     for f in srcs:

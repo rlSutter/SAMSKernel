@@ -1,3 +1,5 @@
+**This release does not include the ROM files described below** (they are other people's firmware; their authors and licences are not stated). The tests that use them skip themselves when they are absent; put the files here (names and SHA-256 below) to run those checks.
+
 # roms/
 
 This file describes the ROMs of the **public release**: five files, none of them TI's. The private bundle with the ROMs adds three more (`js99er_myarc_fdc.bin`, `tifdc_dsr.bin`, `ti-console-roms_1.ea5`) and says so in `../ROMS.md`; they are other people's firmware and are not for publication.

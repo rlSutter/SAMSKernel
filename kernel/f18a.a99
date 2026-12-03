@@ -72,7 +72,12 @@ F18P1  MOVB *R1+,@VDPWD        0R byte
 * 30 rows, no enhanced colour, no position attributes, no second tile layer,
 * no bitmap layer, no scroll, the stop-sprite register at its default, status
 * register 0, and the sixteen standard colours.  Lantern learned this the
-* hard way: the TI title is wrong otherwise.
+* hard way: the TI title is wrong otherwise.  Last, the F18A is LOCKED again
+* (one write to VR57 while it is unlocked locks it), as at power-up: the
+* console's reset does not lock it, and a program after us that expects a
+* 9918A (or unlocks without asking first) would otherwise find it unlocked
+* (Glasswork's TI-99/4A edition had to lock it itself).  F18UNL asks before
+* it unlocks, so the kernel's own programs are not affected.
 F18OFF .enter
        MOV  @F18FLG,R0
        JEQ  FOF9
@@ -85,6 +90,8 @@ FOF2    CLR  R0                 the standard sixteen colours
        LI   R1,STDPAL
        LI   R2,16
        BL   @F18PAL            (leaves VR47 = 0)
+       LI   R0,>B91C           VR57: unlocked, any write locks it
+       BL   @VDPWR
 FOF9    .leave
        RT
 * VR10, VR11, VR19, VR24-VR31 (tile layer 2, interrupt line, palette selects,

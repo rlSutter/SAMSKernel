@@ -91,7 +91,8 @@ VREG   SRL  R1,8                the value, as the low byte
 * text 40, VMGM1 graphics I, VMGM2 graphics II, VMMC multicolor), R1 = the
 * options added together (VO30 30 rows, VOPOS an attribute per position,
 * VOTE1-3 tile enhanced colour, VOSE1-3 sprite enhanced colour, VOSPR sprites
-* on, VOS16 16 x 16 sprites, VOSMG magnified).  Sets every register the
+* on, VOS16 16 x 16 sprites, VOSMG magnified, VODOFF the display left off
+* until VSHOW).  Sets every register the
 * modes use (tile layer 2, the bitmap layer, scrolling and palette selects
 * off), the VRAM tables to a blank screen in the colours of the current
 * scheme, the glyph set in the pattern table of the text-like modes, and
@@ -236,12 +237,17 @@ VM8    MOV  @VMOPT,R1
        JEQ  VM9
        ORI  R2,>0001
        .endif
-VM9    MOV  R2,R0
+VM9    SWPB R2
+* the console's copy, used when it blanks the screen, and VSHOW's value
+       MOVB  R2,@VR1CPY
+       SWPB R2
+       MOV  @VMOPT,R1
+       ANDI R1,VODOFF          left off: VSHOW turns it on
+       JEQ  VM9A
+       ANDI R2,>FFBF           VR1 bit 1 (>40): the display
+VM9A   MOV  R2,R0
        ORI  R0,>8100
        BL   @VDPWR
-       SWPB R2
-* the console's copy, used when it blanks the screen
-       MOVB  R2,@VR1CPY
        .leave
        RT
 

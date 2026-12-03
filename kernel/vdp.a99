@@ -40,8 +40,30 @@ VDPWR  SWPB R0                 swap so the data byte is in the high half
        MOVB R0,@VDPWA         then >80|reg
        RT
 
+* VSHOW - turn the display on, as VMODE set it up (VR1 from VR1CPY, with
+* the display bit).  For a program that set its mode with VODOFF, drew,
+* and now shows the finished screen at once.  Uses R0.
+VSHOW  MOVB @VR1CPY,R0
+       SRL  R0,8
+       ORI  R0,>8140           VR1, the display bit on
+       B    @VDPWR
+
+* VHIDE - turn the display off (VR1 from VR1CPY, without the display bit);
+* the screen keeps what it has, and VSHOW shows it again.  Uses R0.
+VHIDE  MOVB @VR1CPY,R0
+       SRL  R0,8
+       ANDI R0,>00BF           the display bit off
+       ORI  R0,>8100
+       B    @VDPWR
+
 * VWAD - set VRAM write address.  R0 = address (>0000->3FFF)
-VWAD   SWPB R0                 VDP takes the low address byte first
+VWAD
+       .ifdef V9938
+       MOVB @V99ZB,@VDPWA      R#14 = 0: a 14-bit address is in the first 16K
+       MOVB @V99ZB+1,@VDPWA
+VWADZ
+       .endif
+       SWPB R0                 VDP takes the low address byte first
        MOVB R0,@VDPWA         low byte
        SWPB R0
        ORI  R0,>4000           bit 14 set = write address
@@ -50,7 +72,13 @@ VWAD   SWPB R0                 VDP takes the low address byte first
        RT
 
 * VRAD - set VRAM read address.  R0 = address
-VRAD   SWPB R0                 read address: same dance without bit 14
+VRAD
+       .ifdef V9938
+       MOVB @V99ZB,@VDPWA      R#14 = 0: a 14-bit address is in the first 16K
+       MOVB @V99ZB+1,@VDPWA
+VRADZ
+       .endif
+       SWPB R0                 read address: same dance without bit 14
        MOVB R0,@VDPWA
        SWPB R0
        MOVB R0,@VDPWA
@@ -62,7 +90,13 @@ VRAD   SWPB R0                 read address: same dance without bit 14
 * test and jump would otherwise cost as much again per byte, so unrolling
 * makes block writes nearly twice as fast.  The remainder (fewer than 16
 * bytes) goes one at a time.
-VMBW   SWPB R0                 inline VWAD (leaf: no BL, R11 untouched)
+VMBW
+       .ifdef V9938
+       MOVB @V99ZB,@VDPWA      R#14 = 0: a 14-bit address is in the first 16K
+       MOVB @V99ZB+1,@VDPWA
+VMBWZ
+       .endif
+       SWPB R0                 inline VWAD (leaf: no BL, R11 untouched)
        MOVB R0,@VDPWA
        SWPB R0
        ORI  R0,>4000
@@ -97,7 +131,13 @@ VMBW3  MOVB *R1+,@VDPWD
 VMBW2  RT
 
 * VMBR - block read.  R0 = VRAM address, R1 = dest, R2 = byte count
-VMBR   SWPB R0
+VMBR
+       .ifdef V9938
+       MOVB @V99ZB,@VDPWA      R#14 = 0: a 14-bit address is in the first 16K
+       MOVB @V99ZB+1,@VDPWA
+VMBRZ
+       .endif
+       SWPB R0
        MOVB R0,@VDPWA
        SWPB R0
        MOVB R0,@VDPWA
@@ -107,7 +147,13 @@ VMBR1  MOVB @VDPRD,*R1+        read side auto-increments too
        RT
 
 * VFILL - fill.  R0 = VRAM address, R1 = byte (high), R2 = count
-VFILL  SWPB R0
+VFILL
+       .ifdef V9938
+       MOVB @V99ZB,@VDPWA      R#14 = 0: a 14-bit address is in the first 16K
+       MOVB @V99ZB+1,@VDPWA
+VFILLZ
+       .endif
+       SWPB R0
        MOVB R0,@VDPWA
        SWPB R0
        ORI  R0,>4000
@@ -118,7 +164,13 @@ VFILL1 MOVB R1,@VDPWD          same byte R2 times
        RT
 
 * VSBW - single byte write.  R0 = VRAM address, R1 = byte (high)
-VSBW   SWPB R0
+VSBW
+       .ifdef V9938
+       MOVB @V99ZB,@VDPWA      R#14 = 0: a 14-bit address is in the first 16K
+       MOVB @V99ZB+1,@VDPWA
+VSBWZ
+       .endif
+       SWPB R0
        MOVB R0,@VDPWA
        SWPB R0
        ORI  R0,>4000
@@ -147,9 +199,20 @@ VSYN1  LIMI 2                  ... while interrupts are allowed in here
        RT
 
 * VSBR - single byte read.  R0 = VRAM address; R1 = the byte (high byte).
-VSBR   SWPB R0
+VSBR
+       .ifdef V9938
+       MOVB @V99ZB,@VDPWA      R#14 = 0: a 14-bit address is in the first 16K
+       MOVB @V99ZB+1,@VDPWA
+VSBRZ
+       .endif
+       SWPB R0
        MOVB R0,@VDPWA
        SWPB R0
        MOVB R0,@VDPWA
        MOVB @VDPRD,R1
        RT
+
+       .ifdef V9938
+V99ZB  BYTE >00,>8E           R#14 = 0, as a register write's two bytes
+       EVEN
+       .endif

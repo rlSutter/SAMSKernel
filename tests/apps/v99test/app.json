@@ -1,0 +1,6 @@
+{
+ "name": "V99TEST",
+ "video": "v9938",
+ "min_pages": 128,
+ "modules": [{"name": "main", "source": "main.a99"}]
+}

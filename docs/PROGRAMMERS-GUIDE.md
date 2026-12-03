@@ -373,7 +373,8 @@ rows, `VOPOS` a colour attribute per position, `VOTE1-3` / `VOSE1-3` enhanced co
 
 It re-initialises the registers and the VRAM tables (a blank screen, the glyphs, the colour scheme) and sets `TXCOLS`, `TXROWS`, `TXCELLS`, `TXATTR` and `NAMBAS`, which the text routines follow;
 **everything on the screen is gone afterwards**. `VREG` (R0 = register, R1 = value in the high byte) sets the rest: tile layer 2, scrolling, the bitmap layer, the sprite limits. The text routines work in Text 80,
-Text 40 and Graphics I; in Graphics II, Multicolor and the sprite and layer work you write the VRAM yourself. Two things trip people up: in an enhanced colour mode **the attribute byte is flags**
+Text 40 and Graphics I; in Graphics II, Multicolor and the sprite and layer work you write the VRAM yourself.
+**The display comes on at the end of `VMODE`**, with tables that a program usually goes on to fill: add `VODOFF` to the options and it stays off, then `VSHOW` turns it on when the screen is ready, all at once (`VHIDE` turns it off again; both keep everything else `VMODE` set in VR1, and use only R0). F18PAINT 2.2.2 showed a screen of red lines for two seconds without it. Two things trip people up: in an enhanced colour mode **the attribute byte is flags**
 (priority, flips, transparency, palette select), not a pair of colour roles; and **Graphics II uses the VRAM the file service needs**, so do not read or write files while it shows.
 `examples/modes` has a screen for every mode and VIDEO-MODES.md explains each, with pictures.
 
@@ -510,7 +511,8 @@ SEL    EQU  APPRAM+2       the selected one
 and use them with `@`: `MOV @SEL,R1`. There are 7,168 bytes between `APPRAM` and
 `APPTOP`; modules share state only through addresses like these, agreed in a file that
 every module `COPY`s (`shared.a99`). Slot A is cleared by the loader, so the first module's
-`INIT` can rely on zeros.
+`INIT` can rely on zeros (since 1.44.0: before, only `>2000-2FFF` was cleared, and APPRAM from
+`>3000` held what was in RAM at power-up on a real machine).
 
 `MODRAM` (`>2200`, 256 bytes) is the one scratch area the kernel names for you, for a module
 that wants private work space: *it is not kept across a module switch* (and the self-test uses it
@@ -695,7 +697,7 @@ packed = c.compress(data) + c.flush()
 
 ### A mouse on the TIPI (`lib/tipimouse.a99`)
 
-**Not tried on a TIPI: it follows the TIPI's published description and a model of it.** `TMINIT` finds the card and describes a mouse (a 20-byte descriptor of your RAM, the pointer's limits and its starting place); `TMPOLL` asks the card once and moves the pointer, clamped, returning R1 = x, R2 = y, R3 = the buttons (1 left, 2 middle, 4 right) and R4 = the buttons newly pressed since the last poll. About 330 bytes, an optional include (`COPY "tipimouse.a99"` in a module).
+**Not tried on a TIPI: it follows the TIPI's published description, its author's programs and a model of them.** `TMINIT` finds the card and describes a mouse (a 20-byte descriptor of your RAM, the pointer's limits and its starting place); `TMPOLL` asks the card once and moves the pointer, clamped, returning R1 = x, R2 = y, R3 = the buttons (**1 left, 2 right, 4 middle**, any of them together) and R4 = the buttons newly pressed since the last poll. About 430 bytes, an optional include (`COPY "tipimouse.a99"` in a module).
 
 ```
        LI   R0,MOUSE           20 bytes of APPRAM
@@ -706,10 +708,78 @@ packed = c.compress(data) + c.flush()
        BL   @TMINIT            R0 = 0; 1 no TIPI, 2 its routines are not where expected, 3 bad limits
        ...
        LI   R0,MOUSE
-       BL   @TMPOLL            R0 = 0; R1,R2 = x,y; R3 = buttons; R4 = new presses
+       BL   @TMPOLL            R0 = 0; 1 a bad reply, 2 the Pi did not answer; R1,R2 = x,y; R3 = buttons; R4 = new presses
 ```
 
-Poll when you want the pointer, once a frame at most: each poll asks the Pi, which takes a good while. Interrupts stay masked, as everywhere in the kernel, and the SAMS's registers must not be switched on while the TIPI's ROM is (the kernel leaves them off between its own calls). If the card's replies are not what the library assumes (signed bytes, plus meaning right and down; the buttons in bits 0 to 2), the three raw bytes of the last reply are at descriptor +13 to +15 for a program to decode itself. The header of the file lists exactly what was read from where, and what is a guess.
+**On a TIPI with the hardware build of its ROM it cannot hang on a Pi that is not there, nor write past its descriptor** (since 1.45.0). On such a card of the TIPI's DSR, `TMINIT` has the mouse talk to the card itself through `lib/tipimsg.a99`, looking for the Pi's answer at most the number of times in the descriptor's word at +18 (65,535 after `TMINIT`, about a second; 0 waits as long as it takes), and keeping three bytes of the reply at most. On any other ROM (an emulator's build, an older one) it calls the ROM's own routines as before, which wait as long as the Pi takes and write all of a reply; the descriptor's byte at +1 says which (0 the ports, 1 the ROM's routines).
+
+Poll when you want the pointer, once a frame at most: each poll asks the Pi, which takes a good while. Interrupts stay masked, as everywhere in the kernel, and the SAMS's registers must not be switched on while the TIPI's ROM is (the kernel leaves them off between its own calls). The reply's movements are signed deltas (minus is left and up, plus is right and down), and its buttons byte is the first byte of a raw PS/2 packet, which has an always-set bit (value 8) and the movement signs above it, so `TMPOLL` masks it with 7 and a program tests each button with its own mask (the TIPI wiki's page lists 2 as the middle button and 4 as the right; its author's code has them the other way, as here). The TIPI author's own programs scale each movement by two thirds before moving a pointer, to slow it on a low resolution screen: write 1 to the descriptor's word at +16 (after `TMINIT`, which sets it to 0) and `TMPOLL` does the same, dropping the fraction toward zero. The three raw bytes of the last reply are at descriptor +13 to +15 for a program to decode itself. The TIPI's first replies after a program loads can carry movement the mouse did not make: `TMSETL` (R0 = the descriptor, R1 = the most replies to read, 0 meaning 65,536) reads and drops them until one has no movement, then four more, as F18PAINT does, and makes the buttons then held the buttons held now, so they do not count as new presses. Call it once, after `TMINIT`; R0 = 0 settled, 1 a reply that was not three bytes, 2 the limit came first. The header of the file lists exactly what was read from where, and what is a guess.
+
+### Messages to the TIPI's Pi (`lib/tipimsg.a99`)
+
+**Not tried on a TIPI: it follows the TIPI's DSR source (`hardware/dsr/tipi-io.a99` in jedimatt42/tipi, released under the Unlicense) and a model of the card's ports (`tools/tipiports.py`).** The TIPI's Pi answers messages: the mouse, and the extensions the TIPI wiki lists (TCP, UDP, the clock and others). The card's ROM has routines for the exchange, but they wait as long as the Pi takes, so a TI whose Pi is still starting hangs, and the receiving one writes every byte the Pi sends, whatever the buffer holds. These do the same exchange with a limit on both. About 380 bytes, an optional include (`COPY "tipimsg.a99"`):
+
+```
+       CLR  R0                 look from >1000
+       BL   @TPFIND            R0 = the card's CRU base, or 0; R1 = 0 the hardware build's ROM
+       MOV  R0,@TIPI
+       ...
+       MOV  @TIPI,R0
+       LI   R1,REQ             the message
+       LI   R2,1               its length
+       LI   R3,20000           how many times to look for the Pi at each step (0: no limit)
+       BL   @TPSEND            R0 = 0 sent; 1 no answer
+       MOV  @TIPI,R0
+       LI   R1,BUF
+       LI   R2,64              the most bytes to keep
+       BL   @TPRECV            R0 = 0; 1 no answer; 2 longer than 64 (the rest dropped); R1 = the bytes kept
+```
+
+**Only on a card whose ROM is the hardware build** (`TPFIND` gives R1 = 0): the DSR source can also be built with its ports elsewhere and its waits left out, for an emulator, and there these routines would only time out; use the ROM's own routines there. A message that times out part way does no harm: every message starts with a reset, which puts the card and the Pi back in step. `TPRECV` uses a word of the kernel's stack; both keep R3-R6 and R10 up.
+
+### A serial mouse (`lib/sermouse.a99`)
+
+**Not tried on a card with a mouse: it is F18PAINT's serial mouse code made a library, tested against F18PAINT's model of the TMS9902 (`tools/sermodel.py`).** A Microsoft-protocol mouse (1200 baud, 7 bits) on a TI RS232 card or a nanoPEB, set up as Stuart Conner's tested driver does. About 540 bytes, an optional include (`COPY "sermouse.a99"` in a module). It keeps a 30-byte descriptor of your RAM, as the TIPI mouse does:
+
+```
+       LI   R0,MOUSE           30 bytes of APPRAM
+       LI   R1,255             xmax (at most 16,383)
+       LI   R2,191             ymax
+       LI   R3,128             start x
+       LI   R4,96              start y
+       CLR  R5                 port: 0 tries the card at >1300's port 1, then 2
+       BL   @SMINIT            R0 = 0; 1 no card, 2 no mouse answered, 3 bad arguments
+       ...
+       LI   R0,MOUSE
+       BL   @SMPOLL            R0 = 0 a packet came; R1,R2 = x,y; R3 = buttons (1 left, 2 right); R4 = new presses
+       ...
+       LI   R0,MOUSE           at the end of TICK, before VSYNC
+       LI   R1,300
+       BL   @SMWAIT
+```
+
+`SMINIT` resets the port's 9902 with the mouse's power off (it takes its power from /RTS), turns the power on and listens for the mouse's `M`, which takes about half a second at start-up. **The 9902 holds one byte, and at 1200 baud a byte comes every 7.5 ms**, two or three a frame: a byte that comes before the last is taken is lost, with its packet. So take them more than once a frame: `SMPOLL` when you want the pointer, and `SMWAIT` just before `VSYNC`, which goes on taking them until the frame ends (it watches the VDP's interrupt line on the 9901, without reading the VDP, so `VSYNC` still sees the frame; R1 limits its looks). Movement during a long piece of work (a fill, a disk access) is lost, not delayed. Ports 1 and 2 are the card at `>1300`, 3 and 4 a second card at `>1500`; a nanoPEB's port answers as port 1. Write 1 to the descriptor's word at +16 for half speed (F18PAINT's choice), and `SMOFF` turns the mouse's power off. The header of the file says what was read from where.
+
+### The parallel port (`lib/pio.a99`)
+
+**Not tried on a card: it follows the register map in `PIO-NewStnd1a.pdf` and the handshake of the TI RS232/PIO card's own DSR, and a model of both.** For a program that drives the port itself; to print through the DSR use the device `PIO` with the file calls. About 440 bytes, an optional include (`COPY "pio.a99"` in a module). The port is described by 8 bytes of your RAM: the CRU base (`>1300` for the TI card, `>1500` for a second one), the data-port address (`>5000`), how many times a routine polls TB 2 before giving up (0 means 65,536), and flags (`>0001` the enhanced printer lines exist; `>0002` TB 2 reads 0 when the other end is ready; `>0004` no handshake).
+
+```
+       LI   R0,PORT            8 bytes of APPRAM
+       LI   R1,>1300
+       LI   R2,>5000
+       LI   R3,20000           polls
+       CLR  R4                 flags
+       BL   @PPINIT            R0 = 0; 1 no card; 3 bad arguments
+       ...
+       LI   R0,PORT
+       LI   R1,>4100           the byte, in the high byte
+       BL   @PPOUT             R0 = 0 sent; 1 never ready; 2 not acknowledged
+       LI   R0,PORT
+       BL   @PPIN              R0 = 0 and R1 = the byte (high byte); 1 none came
+```
+
+The handshake is the DSR's: TB 2 reading 1 means the other end is ready. A write waits for that, puts the byte on the port, sets bit 2 low, waits for TB 2 to read 0, and sets bit 2 high again. A read sets bit 2 low, waits for TB 2 to read 1, reads the byte and sets bit 2 high. Each routine switches the card's ROM on for its own duration and off at the end, so no card is left on. `PPSTAT` returns the status lines as bits (and with the enhanced flag paper out, select and error); `PPCTL` sets the strobe, the spare output and, with the enhanced flag, auto linefeed, initialise and select printer. If a card answers the other way round, flag `>0002` swaps the sense of TB 2; if it wants only a strobe pulse, flag `>0004`. The header of the file lists what was read from where and what is a guess; please report what a card does.
 
 ### Maps and tiles from the PC (`tools/sktiles.py`)
 
@@ -729,7 +799,7 @@ for milliseconds. Test group `cycles`.
 ### Code in application RAM
 
 A program with a large engine of its own (an interpreter's dispatch loop, a decompressor, a database's search) can keep it **in application RAM**, in slot A, where it is always mapped, instead of
-in a module (which is in slot C and is swapped) or in the kernel's pages (about 800 bytes of room by default, more with `"omit"`). Declare it in `app.json`:
+in a module (which is in slot C and is swapped) or in the kernel's pages (about 700 bytes of room by default, more with `"omit"` or a smaller `"pool_max_pages"`). Declare it in `app.json`:
 `"appram_code": {"source": "ar.a99", "exports": ["ARADD", "ARTAG"]}`. The source is an ordinary kernel source that begins **`AORG >2300`** (it `COPY`s `kernel.equ` and `macros.a99` as modules do); the build assembles it
 against the kernel it will run with, stores the image in a page of its own (`PD_ARCODE`, one more bank file on a disk build), and the kernel copies it to `>2300` at start-up, before the first module
 runs. Application RAM (`APPRAM`) then **begins after the code**: `APPRAM` is `>2300` plus the code's size, so a module's variables are where they should be without knowing. The names in `"exports"` go to
@@ -1078,7 +1148,8 @@ Set `QUITF` non-zero (`SETO @QUITF`) from `TICK` or `INIT`. After the routine re
 (`KEXIT`) silences the sound chip, waits up to a second for the keys to be released (so the
 console does not see the same FCTN = and quit its own menu at once), restores the F18A to its
 power-up state (30 rows, position attributes, the stop-sprite register, the 16 standard
-colours), switches the SAMS mapping off, selects cartridge bank 0 (so the console's menu finds
+colours) and locks it again (the console's reset does not, and a program after yours that
+expects a 9918A would otherwise find it unlocked), switches the SAMS mapping off, selects cartridge bank 0 (so the console's menu finds
 your program) and resets the console, exactly as FCTN QUIT does. Close any open file first;
 there is no exit hook.
 
@@ -1221,7 +1292,7 @@ screen, DMA, a DSK1 write/read/delete), CTRL 3 to cycle colour schemes, every ke
 8. **Map slot B only with `MAPE`/`MAPF`/`PAGEB`/`SETPB`**, so `CURBE`/`CURBF` are true; save them with `GETPB` and restore them with `SETPB` when you borrow.
 9. **Interrupts are masked outside `VSYNC`.** Do not `LIMI 2` in your code; do not poll the keyboard in the middle of a VDP transfer.
 10. **Never write an F18A register you do not need**, and do not unlock the F18A twice (the second unlock locks it): the kernel handled both.
-11. **Power-up RAM is random**: clear what you use. (The loader clears slot A; nothing else is cleared.)
+11. **Power-up RAM is random**: clear what you use. (The loader clears slot A; nothing else is cleared. Until 1.44.0 it cleared only `>2000-2FFF`, so on a real machine APPRAM from `>3000` started with noise; the simulator and js99er start with zeros and never showed it. Run your tests with `SIM_RANDOM_RAM=<seed>` set, which fills all RAM with noise.)
 12. **A DSR call changes R6-R9 and takes time**; keep the VRAM from `>3600` for the file service.
 13. **The 9918 is not the F18A**: the F18A's extras (30 rows, per-cell colour, palette, enhanced colour, layers)
     are what the kernel gives you; do not rely on a plain TI's video.
@@ -1233,7 +1304,8 @@ screen, DMA, a DSK1 write/read/delete), CTRL 3 to cycle colour schemes, every ke
     **Music steps with the frames you let through**: a long loop that never calls `KIDLE` (or returns to the main loop) stalls the song.
 16. **It works in the simulator** is the beginning of a test, not the end: js99er, then the real machine.
 17. **Say which registers your own routines keep.** Reversi's square-drawing routine used R9 and ended its caller's loop after one square; a routine of yours that is called in a loop should `.push`/`.pop` what it touches or say it does not.
-18. **Test against a model.** `examples/reversi`'s disc count ran across the board's border cells and passed every rules test; only a whole game compared with a Python model's scores found it (`tests/reversi_model.py`).
+18. **xas99 defines a label on a macro line even inside a false `.ifdef`** (`PXPUT .enter` in the part for the other chip still makes `PXPUT`): put such labels on a line of their own, or write the macro out. (F18PAINT's V9938 edition found it.)
+19. **Test against a model.** `examples/reversi`'s disc count ran across the board's border cells and passed every rules test; only a whole game compared with a Python model's scores found it (`tests/reversi_model.py`).
 
 ## 15. What the kernel does not do
 

@@ -17,7 +17,7 @@ Carried over from The Lantern Coast and extended for Press:
 
 The VDP raises status bit 7 every VSYNC_INSNS instructions (a "frame").
 
-Usage: sim9900.py CART.bin [--no-f18a] [--no-sams] [--pages N]
+Usage: sim9900.py CART.bin [--no-f18a] [--v9938] [--no-sams] [--pages N]
                   [--keys SCRIPT] [--frames N]
 """
 import sys
@@ -97,7 +97,7 @@ class Halt(Exception):
     pass
 
 class Machine:
-    def __init__(self, cart, f18a=True, pages=128, sams=True, f18a_version=0x19):
+    def __init__(self, cart, f18a=True, pages=128, sams=True, f18a_version=0x19, v9938=False):
         self.cart = cart
         self.nbanks = len(cart) // 0x2000
         self.bank = 0
@@ -147,6 +147,14 @@ class Machine:
         self.unlocked = False
         self.palette = {}
         self.pal_mode = None
+        self.v99 = None              # a V9938 in place of the F18A (tools/v9938.py)
+        # clock_hold(machine, cpu): True for an instruction that should not move the clock (frames, keys, the
+        # interrupt): a test can make a piece of code free, to compare two builds frame for frame
+        self.clock_hold = None
+        if v9938:
+            import v9938 as _v
+            self.f18a = False
+            self.v99 = _v.V9938(self)
         self.grom_addr = 0
         self.grom_latch = None
         self.grom = bytearray(0x2000)
@@ -209,11 +217,42 @@ class Machine:
         pim[0x110:0x114] = (0x0182).to_bytes(2, 'big') + (0x045B).to_bytes(2, 'big')
         self.pirom_msg = pim
         self.pi_msg = False
+        self.pi_ports = None       # tools/tipiports.TipiPorts: the card's four ports and the Pi's side, for lib/tipimsg.a99
         self.pi_sent = []
         self.pi_replies = []
         self.pi_mouse = None
         self.pi_msg_errors = []
         self.pi_calls = []
+        # a MODEL of a parallel port (PIO) card, from the register map in PIO-NewStnd1a.pdf (the standard TI PIO and the
+        # "enhanced" map) and the handshake the TI RS232/PIO card's own DSR uses (the disassembly in ti-rs232-card.src):
+        # NOT a real card.  The card is at CRU base pp_base (an R12 value; >1300 is the TI RS232/PIO card's), its ROM
+        # header (>AA at >4000, unless pp_header is False) visible with CRU bit 0 set, the data port (pp_port, default
+        # >5000), bit 1 the direction (1 = input), bit 2 the handshake out (the strobe: falling edge sends the data
+        # latch), bit 3 the spare output, bits 10, 12 and 13 control latches.  TB 2 reads the handshake in: successive
+        # values from pp_hs_seq (the last repeating; pp_hs_reads counts them), and pp_ready_level is the value that
+        # means "the other end is ready" (1, as the TI DSR waits for).  TB 3, 8, 9 and 11 are the other status lines.
+        # pp_log lists every card event in order, pp_errors what a driver must not do (the port used with the ROM off
+        # or in the wrong direction, a strobe without a ready reading, a read of the port while the handshake says the
+        # other end has not put a byte there).
+        self.pp_card = False
+        self.pp_base = 0x1300
+        self.pp_port = 0x5000
+        self.pp_header = True
+        self.pp_on = False
+        self.pp_dir = 0
+        self.pp_strobe = 1
+        self.pp_spare = 0
+        self.pp_ctl = {10: 0, 12: 0, 13: 0}
+        self.pp_latch = 0
+        self.pp_hs_seq = [1]
+        self.pp_ready_level = 1
+        self.pp_hs_reads = 0
+        self.pp_last_tb2 = None
+        self.pp_ack = self.pp_po = self.pp_sel = self.pp_err = 0
+        self.pp_in = []
+        self.pp_sent = []
+        self.pp_log = []
+        self.pp_errors = []
         self.pi_r12 = []
         rom = bytearray(0x2000)
         rom[0:4] = b'\xAA\x01\x00\x00'
@@ -255,7 +294,13 @@ class Machine:
                     v = self.map[(addr - 0x4000) >> 1]
                     return (v & 0xFF) if not addr & 1 else 0xFF     # only the eight even-byte bits read back (Tekumel board)
                 return self.map[(addr - 0x4000) >> 1]
+            if self.pp_on:
+                return self.pp_read(addr)
             if self.pi_on:
+                if self.pi_ports is not None and 0x5FF8 <= addr <= 0x5FFF:
+                    v = self.pi_ports.read(addr)
+                    if v is not None:
+                        return v
                 return (self.pirom_msg if self.pi_msg else self.pirom)[addr - 0x4000]
             if self.tifdc is not None and self.tifdc.rom_on:
                 return self.tifdc.read(addr)
@@ -267,6 +312,8 @@ class Machine:
             return self.cart[off] if off < len(self.cart) else 0
         if 0x8300 <= addr < 0x8400:
             return self.scratch[addr - 0x8300]
+        if self.v99 is not None and addr in (0x8800, 0x8802):
+            return self.v99.read_data() if addr == 0x8800 else self.v99.read_status()
         if addr == 0x8800:                       # VDP read data
             v = self.vram[self.vaddr]
             self.vaddr = (self.vaddr + 1) & 0x3FFF
@@ -314,6 +361,10 @@ class Machine:
                     self.map[i] = (self.map[i] & 0x0FF) | ((val & 0x0F) << 8) if addr & 1 else (self.map[i] & 0xF00) | val
                 elif not addr & 1:       # a card of 1M: the even byte is the page; the odd byte is ignored
                     self.map[i] = val
+            elif self.pp_on:
+                self.pp_write(addr, val)
+            elif self.pi_on and self.pi_ports is not None and 0x5FF8 <= addr <= 0x5FFF:
+                self.pi_ports.write(addr, val)
             elif self.tifdc is not None and self.tifdc.rom_on:
                 self.tifdc.write(addr, val)
             return
@@ -324,6 +375,10 @@ class Machine:
             return
         if 0x8300 <= addr < 0x8400:
             self.scratch[addr - 0x8300] = val
+            return
+        if self.v99 is not None and addr in (0x8C00, 0x8C02, 0x8C04, 0x8C06):
+            d = self.v99
+            (d.write_data, d.write_ctrl, d.write_palette, d.write_indirect)[(addr - 0x8C00) >> 1](val)
             return
         if addr == 0x8C00:                       # VDP write data
             if self.pal_mode is not None:
@@ -448,7 +503,84 @@ class Machine:
             self.vregs[1] = self.scratch[0xD4] & 0xBF
             self.blanked = True
 
+    def pp_bit(self, bit):
+        """the parallel-port model's bit number (0-15) for an absolute CRU bit, or None"""
+        if not self.pp_card:
+            return None
+        n = bit - (self.pp_base >> 1)
+        return n if 0 <= n < 16 else None
+
+    def pp_read(self, addr):
+        if addr == 0x4000 and self.pp_header:
+            return 0xAA
+        if addr == self.pp_port:
+            if not self.pp_dir:
+                self.pp_errors.append('the data port read while the direction is output')
+                return self.pp_latch
+            if self.pp_strobe == 0 and self.pp_last_tb2 != self.pp_ready_level:
+                self.pp_errors.append('the data port read before the handshake showed the other end ready')
+            v = self.pp_in.pop(0) if self.pp_in else 0xFF
+            self.pp_log.append(('in', v))
+            return v
+        return 0
+
+    def pp_write(self, addr, val):
+        if addr == self.pp_port:
+            if self.pp_dir:
+                self.pp_errors.append('the data port written while the direction is input')
+                return
+            self.pp_latch = val
+            self.pp_log.append(('data', val))
+
+    def pp_cru_write(self, n, v):
+        v = 1 if v else 0
+        if n == 0:
+            self.pp_on = bool(v); self.pp_log.append(('rom', v))
+        elif n == 1:
+            self.pp_dir = v; self.pp_log.append(('dir', v))
+        elif n == 2:
+            if self.pp_strobe == 1 and v == 0:
+                if not self.pp_on:
+                    self.pp_errors.append('strobe with the ROM off')
+                if not self.pp_dir:
+                    # output: the falling edge sends the latch, and only after a ready reading
+                    if self.pp_hs_reads == 0:
+                        self.pp_errors.append('strobe without reading the handshake in')
+                    elif self.pp_last_tb2 != self.pp_ready_level:
+                        self.pp_errors.append('strobe while the other end is not ready')
+                    self.pp_sent.append(self.pp_latch)
+                # input: strobe low only says ready to receive
+            self.pp_strobe = v; self.pp_log.append(('strobe', v))
+        elif n == 3:
+            self.pp_spare = v; self.pp_log.append(('spare', v))
+        elif n in self.pp_ctl:
+            self.pp_ctl[n] = v; self.pp_log.append(('ctl', n, v))
+        else:
+            self.pp_log.append(('bit', n, v))
+
+    def pp_cru_read(self, n):
+        if n == 2:
+            i = self.pp_hs_reads; self.pp_hs_reads += 1
+            v = self.pp_hs_seq[min(i, len(self.pp_hs_seq) - 1)]
+            self.pp_last_tb2 = v
+            self.pp_log.append(('tb', 2, v))
+            return v
+        elif n == 3: v = self.pp_ack
+        elif n == 8: v = self.pp_po
+        elif n == 9: v = self.pp_sel
+        elif n == 11: v = self.pp_err
+        elif n == 1: v = self.pp_dir
+        elif n in self.pp_ctl: v = self.pp_ctl[n]
+        elif n == 0: v = 1 if self.pp_on else 0
+        else: v = 0
+        self.pp_log.append(('tb', n, v))
+        return v
+
     def cru_write(self, bit, v):
+        n = self.pp_bit(bit)
+        if n is not None:
+            self.pp_cru_write(n, v)
+            return
         if self.tifdc is not None and self.tifdc.cru_base <= bit < self.tifdc.cru_base + self.tifdc.cru_bits:
             self.tifdc.cru_write(bit - self.tifdc.cru_base, v)
             return
@@ -767,6 +899,9 @@ class Machine:
         return self.alpha ^ (sum(1 for t in self.toggles if t <= f) & 1)
 
     def cru_read(self, bit):
+        n = self.pp_bit(bit)
+        if n is not None:
+            return self.pp_cru_read(n)
         if bit == 2 and self.console_rom is not None:      # 9901 input 2: the VDP interrupt line, low while it is asserted
             return 0 if (self.vstatus & 0x80) and (self.vregs[1] & 0x20) else 1
         if self.tifdc is not None and self.tifdc.cru_base <= bit < self.tifdc.cru_base + self.tifdc.cru_bits:
@@ -861,21 +996,24 @@ class CPU:
 
     def step(self):
         m = self.m
-        m.insns += 1
-        if m.insns % VSYNC_INSNS == 0:
-            m.vstatus |= 0x80
-            if m.vregs[1] & 0x20: m.vint = True
-        if m.vint and self.limi >= 1:
-            m.vint = False
-            if m.console_rom is not None:         # the real level-1 interrupt: a context switch through >0004
-                st = (self.st & 0xFFF0) | (self.limi & 0xF)
-                nwp = (m.rb(4) << 8) | m.rb(5); npc = (m.rb(6) << 8) | m.rb(7)
-                old_wp, old_pc = self.wp, self.pc
-                self.wp, self.pc, self.limi = nwp, npc, 0
-                self.setreg(13, old_wp); self.setreg(14, old_pc); self.setreg(15, st)
-                m.isr_count += 1
-            else:
-                m.console_isr(self)
+        ch = getattr(m, 'clock_hold', None)
+        held = ch is not None and ch(m, self)    # (a test made this code free: no clock, no interrupt)
+        if not held:
+            m.insns += 1
+            if m.insns % VSYNC_INSNS == 0:
+                m.vstatus |= 0x80
+                if m.vregs[1] & 0x20: m.vint = True
+            if m.vint and self.limi >= 1:
+                m.vint = False
+                if m.console_rom is not None:         # the real level-1 interrupt: a context switch through >0004
+                    st = (self.st & 0xFFF0) | (self.limi & 0xF)
+                    nwp = (m.rb(4) << 8) | m.rb(5); npc = (m.rb(6) << 8) | m.rb(7)
+                    old_wp, old_pc = self.wp, self.pc
+                    self.wp, self.pc, self.limi = nwp, npc, 0
+                    self.setreg(13, old_wp); self.setreg(14, old_pc); self.setreg(15, st)
+                    m.isr_count += 1
+                else:
+                    m.console_isr(self)
         if self.pending_op is not None:        # X: this instruction, its other words from the stream after the X
             op, self.pending_op = self.pending_op, None
         else:
@@ -1083,6 +1221,7 @@ class CPU:
                     # cartridge's first program (expansion RAM and the cards keep
                     # their state, as they do on a real console)
                     self.m.at_reset = (list(self.m.vregs), dict(self.m.palette), self.m.ams_mapping)   # for the tests
+                    self.m.at_reset_unlocked = self.m.unlocked
                     # the cartridge bank selected as the reset came: the console reads
                     # the cartridge's header (and so finds Press for its menu) in the
                     # bank selected, which must be bank 0 (a real console does not
@@ -1153,6 +1292,9 @@ def text_geometry(m):
     cols = 80 if t80 else 40
     rows = 30 if (m.f18a and m.unlocked and m.vregs[49] & 0x40) else 24
     nt = (m.vregs[2] & (0x0F if (not t80 or m.unlocked) else 0x0C)) << 10
+    if m.v99 is not None:
+        nt = (m.vregs[2] & (0x7C if t80 else 0x7F)) << 10
+        rows = 26 if (t80 and m.vregs[9] & 0x80) else 24
     at = (m.vregs[3] << 6) if (m.f18a and m.unlocked and m.vregs[50] & 0x02) else None
     pt = (m.vregs[4] & 7) << 11
     return cols, rows, nt, at, pt
@@ -1192,10 +1334,11 @@ def load_console_rom(path):
         raise ValueError('a console ROM is 8192 bytes')
     return d
 
-def run(cart, keys='', frames=None, f18a=True, sams=True, pages=128, setup=None, version=0x19, rom=None):
+def run(cart, keys='', frames=None, f18a=True, sams=True, pages=128, setup=None, version=0x19, rom=None, v9938=False):
     """Boot the cartridge as the console menu would and run the key script;
-    returns (machine, cpu, halt message or None)."""
-    m = Machine(cart, f18a=f18a, pages=pages, sams=sams, f18a_version=version)
+    returns (machine, cpu, halt message or None).  v9938=True: a V9938 in place of
+    the video chip (tools/v9938.py)."""
+    m = Machine(cart, f18a=f18a, pages=pages, sams=sams, f18a_version=version, v9938=v9938)
     rom = rom or os.environ.get('TI_CONSOLE_ROM')
     if rom:
         m.console_rom = load_console_rom(rom)
@@ -1220,7 +1363,7 @@ def main():
     cart = open(path, 'rb').read()
     m, cpu, halt = run(cart, keys=opt('--keys', ''), frames=int(opt('--frames')) if opt('--frames') else None,
                        f18a='--no-f18a' not in args, sams='--no-sams' not in args,
-                       pages=int(opt('--pages', 128)))
+                       pages=int(opt('--pages', 128)), v9938='--v9938' in args)
     if halt: print("HALT:", halt)
     print(f"ran {m.insns} instructions ({m.frame()} frames), bank={m.bank}, mapping={m.ams_mapping}, "
           f"f18a_unlocked={m.unlocked}, palette entries={len(m.palette)}")

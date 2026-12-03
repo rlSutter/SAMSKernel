@@ -10,4 +10,5 @@
 INIT   RT
 TICK   RT
 
+       COPY "tipimsg.a99"
        COPY "tipimouse.a99"

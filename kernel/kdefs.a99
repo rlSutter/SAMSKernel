@@ -154,8 +154,16 @@ GOARG  EQU  >20A6            GOMOD: the argument handed to its INIT
 * the module that was running before the last switch (0 at boot)
 PREVPG EQU   >20A8
 GPUBUF EQU  >20B0            8 bytes: the GPU mailbox as built (VSHIFT)
-* non-zero: the F18A has no DMA engine (T80INI's test)
+* non-zero: the F18A has no DMA engine (T80INI's test; always on a V9938)
 NODMA  EQU   >20B8
+* a V9938 kernel: 1 if the loader found a V9938 (it refuses otherwise)
+V99FLG EQU   >2018
+* a V9938 kernel: R#9 as the kernel writes it (bit 1: 50 Hz; the build sets
+* it from app.json "v9938_pal"; VMODE adds bit 7, 212 lines, for 26 rows)
+V99R9  EQU   >201A
+* non-zero while KPFR calls the frame hook: the program was in the middle of a
+* VRAM transfer, and a hook must leave the VDP alone (1.42.0)
+FRMSTR EQU   >201C
 VMNUM  EQU  >20E8            the video mode set by VMODE (0-4)
 VMOPT  EQU  >20EA            its options
 TXCOLS EQU  >20EC            columns of the text screen (80, 40 or 32)
@@ -334,6 +342,9 @@ VMGM1  EQU  2                Graphics I: 32 columns, 8 x 8 tiles, 256 x 192
 * Graphics II (bitmap): 256 x 192, colour per 8 pixels
 VMGM2  EQU   3
 VMMC   EQU  4                Multicolor: 64 x 48 blocks
+* Graphic 4 (a V9938 kernel only): 256 x 192, 16 colours a pixel, the screen
+* on VRAM page 1 (G4PAGE), sprite mode 2 (docs/V9938.md)
+VMG4   EQU  5
 VO30   EQU  >0001            30 rows instead of 24 (every mode)
 * a colour attribute per screen position (Text 80/40; Graphics I with ECM)
 VOPOS  EQU   >0002
@@ -348,6 +359,8 @@ VOSE3  EQU  >0030            ... mode 3
 VOSPR  EQU  >0040            sprites on (VR51 = 32); off leaves them stopped
 VOS16  EQU  >0080            sprites 16 x 16 (else 8 x 8)
 VOSMG  EQU  >0100            sprites magnified x2
+* the display left off at the end (VSHOW turns it on): draw first, then show
+VODOFF EQU  >0200
 * the boot mode: Text 80, 30 rows, attribute per position
 VMDEF  EQU   VO30+VOPOS
 
@@ -383,6 +396,22 @@ GM2SPT EQU   >3800
 * sprites / ECM planes are used, >2000-35FF in pieces: see docs/VIDEO-MODES.md
 * >3600-36FF the file record buffer, >3700-37D7 the PAB, >37D8-3FFF the
 * disk controller's own (nothing else may touch it)
+* Graphic 4 (VMG4, a V9938 kernel): 128 bytes a line, two pixels a byte (the
+* left one in the high nibble); the command engine counts lines 0-1023 through
+* all 128K, page n being lines 256n to 256n + 255.  The screen is page 1
+* (>08000), not page 0, whose first 16K holds the file service and the disk
+* controller's buffers; the sprite tables are in page 1 below line 256:
+G4PAGE EQU  1                the page shown: lines 256-447 (or 467)
+G4BASE EQU  >8000            its address (bit 16 = 0)
+G4SPT  EQU  >F000            sprite patterns (2K)
+* sprite mode 2: the colours, 16 bytes a sprite (always the attributes - >200)
+* The chip takes the attributes from R#5 AND >FC (A8 and A7 are 0), so with
+* R#5 = >FF and R#11 = 1 they are at >0FE00 and the colours at >0FC00
+G4SCT  EQU  >FC00
+G4SAT  EQU  >FE00            sprite attributes: Y, X, pattern, 0 (Y 216 ends)
+* V9938 ports (the TI cards' wiring: MODE0 = A14, MODE1 = A13)
+VDPPAL EQU  >8C04            port #2: palette data
+VDPIND EQU  >8C06            port #3: a register, indirectly (R#17)
 
 *----------------------------------------------------------------------
 * F18A registers, for VREG (the number written to a register is the

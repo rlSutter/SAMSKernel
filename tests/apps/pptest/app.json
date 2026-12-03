@@ -1,0 +1,7 @@
+{
+  "name": "PIO TEST",
+  "min_pages": 128,
+  "modules": [
+    {"name": "pp", "source": "pp.a99"}
+  ]
+}

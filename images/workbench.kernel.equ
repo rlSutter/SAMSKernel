@@ -1,0 +1,738 @@
+alock:
+       equ  >200c  ;     
+amscru:
+       equ  >1e00  ;     
+amsreg:
+       equ  >4000  ;     
+appram:
+       equ  >2300  ;     
+apptop:
+       equ  >3f00  ;     
+arsize:
+       equ  >0000  ;     
+atrtab:
+       equ  >0a00  ;     
+box:
+       equ  >a9ba  ;     
+brkf:
+       equ  >20de  ;     
+cbank0:
+       equ  >6000  ;     
+ce_name:
+       equ  >0000  ;     
+ce_rlen:
+       equ  >0010  ;     
+ce_sect:
+       equ  >000e  ;     
+ce_size:
+       equ  >0012  ;     
+ce_type:
+       equ  >000c  ;     
+clkget:
+       equ  >b56e  ;     
+cls:
+       equ  >a986  ;     
+cols:
+       equ  >0050  ;     
+commonpg:
+       equ  >0000  ;     
+cura2:
+       equ  >21e0  ;     
+cura3:
+       equ  >21e2  ;     
+curbe:
+       equ  >21e4  ;     
+curbf:
+       equ  >21e6  ;     
+curcc:
+       equ  >21e8  ;     
+curcd:
+       equ  >21ea  ;     
+decd:
+       equ  >aa72  ;     
+decw:
+       equ  >a8a4  ;     
+dglyph:
+       equ  >e000  ;     
+dschem:
+       equ  >e800  ;     
+dsrlnk:
+       equ  >b39e  ;     
+dtday:
+       equ  >20c4  ;     
+dtdow:
+       equ  >20c0  ;     
+dthour:
+       equ  >20c8  ;     
+dtmin:
+       equ  >20ca  ;     
+dtmon:
+       equ  >20c2  ;     
+dtsec:
+       equ  >20cc  ;     
+dtyear:
+       equ  >20c6  ;     
+f18flg:
+       equ  >8348  ;     
+f18off:
+       equ  >a290  ;     
+f18pal:
+       equ  >a260  ;     
+f18unl:
+       equ  >a226  ;     
+f18ver:
+       equ  >8342  ;     
+fapp:
+       equ  >0600  ;     
+fbufv:
+       equ  >3600  ;     
+fcall:
+       equ  >b2d6  ;     
+fcatnx:
+       equ  >b6d6  ;     
+fcatop:
+       equ  >b6b4  ;     
+fcea:
+       equ  >20d8  ;     
+fcend:
+       equ  >00fe  ;     
+fclose:
+       equ  >b270  ;     
+fcnum:
+       equ  >b348  ;     
+fcrb:
+       equ  >20d6  ;     
+fd54:
+       equ  >216e  ;     
+fd56:
+       equ  >2170  ;     
+fd70:
+       equ  >2178  ;     
+fdcru:
+       equ  >216a  ;     
+fdd0:
+       equ  >2172  ;     
+fdd2:
+       equ  >2174  ;     
+fdelete:
+       equ  >b28c  ;     
+fdent:
+       equ  >216c  ;     
+fdisp:
+       equ  >0000  ;     
+fdpw2:
+       equ  >21fe  ;     
+fdpwr:
+       equ  >2176  ;     
+feeof:
+       equ  >0005  ;     
+fenofi:
+       equ  >0007  ;     
+ferr:
+       equ  >217a  ;     
+fexcat:
+       equ  >b86c  ;     
+fexist:
+       equ  >b806  ;     
+fexn:
+       equ  >20d4  ;     
+ffixed:
+       equ  >0000  ;     
+fhot:
+       equ  >2100  ;     
+filla:
+       equ  >a88a  ;     
+filln:
+       equ  >a89c  ;     
+fin:
+       equ  >0400  ;     
+fintl:
+       equ  >0800  ;     
+flen:
+       equ  >217c  ;     
+fload:
+       equ  >b29a  ;     
+fmaxh:
+       equ  >0003  ;     
+fnamb:
+       equ  >2160  ;     
+fnmp:
+       equ  >217e  ;     
+fnopl:
+       equ  >00fd  ;     
+fopen:
+       equ  >b174  ;     
+fout:
+       equ  >0200  ;     
+fpab:
+       equ  >2180  ;     
+fpabv:
+       equ  >3700  ;     
+fpflg:
+       equ  >21fc  ;     
+frame:
+       equ  >8340  ;     
+frbuf:
+       equ  >20d0  ;     
+fread:
+       equ  >b1e0  ;     
+freect:
+       equ  >20e4  ;     
+frel:
+       equ  >0100  ;     
+frlen:
+       equ  >20d2  ;     
+frmgd:
+       equ  >20dc  ;     
+frmhk:
+       equ  >20da  ;     
+frmstr:
+       equ  >201c  ;     
+frread:
+       equ  >b67c  ;     
+frwrite:
+       equ  >b694  ;     
+fsave:
+       equ  >b2a0  ;     
+fsel:
+       equ  >b154  ;     
+fselh:
+       equ  >21fa  ;     
+fsr10:
+       equ  >2168  ;     
+fsync:
+       equ  >b772  ;     
+fupdt:
+       equ  >0000  ;     
+fvar:
+       equ  >1000  ;     
+fwrite:
+       equ  >b232  ;     
+g4base:
+       equ  >8000  ;     
+g4page:
+       equ  >0001  ;     
+g4sat:
+       equ  >fe00  ;     
+g4sct:
+       equ  >fc00  ;     
+g4spt:
+       equ  >f000  ;     
+getpb:
+       equ  >a3a4  ;     
+gm1ct:
+       equ  >09c0  ;     
+gm2ct:
+       equ  >2000  ;     
+gm2pt:
+       equ  >0000  ;     
+gm2sat:
+       equ  >1c00  ;     
+gm2spt:
+       equ  >3800  ;     
+goarg:
+       equ  >20a6  ;     
+gomod:
+       equ  >b06e  ;     
+gplws:
+       equ  >83e0  ;     
+gpuad:
+       equ  >0970  ;     
+gpubuf:
+       equ  >20b0  ;     
+gpumb:
+       equ  >0960  ;     
+grmrd:
+       equ  >9800  ;     
+grmwa:
+       equ  >9c02  ;     
+hex2:
+       equ  >a90e  ;     
+hex4:
+       equ  >a94e  ;     
+hexd:
+       equ  >a936  ;     
+hot:
+       equ  >8340  ;     
+isrflg:
+       equ  >83c2  ;     
+isrtmr:
+       equ  >8379  ;     
+jdown:
+       equ  >0008  ;     
+jfire:
+       equ  >0001  ;     
+jkhold:
+       equ  >21f8  ;     
+jklast:
+       equ  >21f6  ;     
+jleft:
+       equ  >0002  ;     
+joy1:
+       equ  >21ec  ;     
+joy2:
+       equ  >21ee  ;     
+joyget:
+       equ  >a656  ;     
+joykey:
+       equ  >21f4  ;     
+joyn1:
+       equ  >21f0  ;     
+joyn2:
+       equ  >21f2  ;     
+joyon:
+       equ  >20ce  ;     
+jright:
+       equ  >0004  ;     
+jup:
+       equ  >0010  ;     
+kaid:
+       equ  >00f7  ;     
+kback:
+       equ  >00f9  ;     
+kbegin:
+       equ  >00f5  ;     
+kbuf:
+       equ  >2040  ;     
+kclear:
+       equ  >00f4  ;     
+kcount:
+       equ  >2012  ;     
+kcurk:
+       equ  >2014  ;     
+kdecod:
+       equ  >a464  ;     
+kdel:
+       equ  >00f1  ;     
+kdown:
+       equ  >00d8  ;     
+kenter:
+       equ  >000d  ;     
+kerase:
+       equ  >00f3  ;     
+keyget:
+       equ  >a6c6  ;     
+keymap:
+       equ  >2000  ;     
+kflush:
+       equ  >a6e6  ;     
+khead:
+       equ  >200e  ;     
+khold:
+       equ  >2008  ;     
+kidle:
+       equ  >a6ee  ;     
+kinit:
+       equ  >a3d2  ;     
+kins:
+       equ  >00f2  ;     
+klast:
+       equ  >2006  ;     
+kleft:
+       equ  >00d3  ;     
+klkey:
+       equ  >2016  ;     
+kmods:
+       equ  >200a  ;     
+kpfr:
+       equ  >a72e  ;     
+kpoll:
+       equ  >a516  ;     
+kproc:
+       equ  >00f6  ;     
+kput:
+       equ  >a688  ;     
+kquit:
+       equ  >00fd  ;     
+kredo:
+       equ  >00f8  ;     
+kright:
+       equ  >00c4  ;     
+kscan:
+       equ  >a40c  ;     
+ktail:
+       equ  >2010  ;     
+kup:
+       equ  >00c5  ;     
+kwait:
+       equ  >a77a  ;     
+ldschm:
+       equ  >ab5a  ;     
+mapd:
+       equ  >a32c  ;     
+mape:
+       equ  >a37e  ;     
+mapf:
+       equ  >a390  ;     
+mappg:
+       equ  >a340  ;     
+mcent:
+       equ  >20a0  ;     
+mcret:
+       equ  >20a2  ;     
+modcall:
+       equ  >b030  ;     
+modmax:
+       equ  >2000  ;     
+modram:
+       equ  >2200  ;     
+mulat:
+       equ  >21cc  ;     
+muloop:
+       equ  >21ca  ;     
+mupage:
+       equ  >21c4  ;     
+mupaus:
+       equ  >21c2  ;     
+mupause:
+       equ  >b9e0  ;     
+muplay:
+       equ  >b93e  ;     
+mupos:
+       equ  >21c6  ;     
+mushd:
+       equ  >21d6  ;     
+mushl:
+       equ  >21ce  ;     
+mustat:
+       equ  >21c0  ;     
+mustop:
+       equ  >b9ba  ;     
+mutick:
+       equ  >ba2e  ;     
+muwait:
+       equ  >21c8  ;     
+nambas:
+       equ  >20f4  ;     
+namgm2:
+       equ  >1800  ;     
+namtab:
+       equ  >0000  ;     
+nextpg:
+       equ  >20a4  ;     
+nodma:
+       equ  >20b8  ;     
+npages:
+       equ  >8344  ;     
+pageb:
+       equ  >a358  ;     
+palloc:
+       equ  >b0d8  ;     
+palloca:
+       equ  >b0dc  ;     
+pattab:
+       equ  >1800  ;     
+pgboot:
+       equ  >0012  ;     
+pgdata:
+       equ  >0010  ;     
+pgfree:
+       equ  >0018  ;     
+pgkern:
+       equ  >000a  ;     
+pglowa:
+       equ  >0002  ;     
+pglowb:
+       equ  >000e  ;     
+pgmin:
+       equ  >0080  ;     
+pgmod0:
+       equ  >0012  ;     
+pgsltc:
+       equ  >000c  ;     
+pg_asm:
+       equ  >0014  ;     
+pg_ed:
+       equ  >0016  ;     
+pg_wb:
+       equ  >0012  ;     
+pinit:
+       equ  >b078  ;     
+poolbm:
+       equ  >be00  ;     
+poolhi:
+       equ  >20e2  ;     
+poollo:
+       equ  >20e0  ;     
+poolmx:
+       equ  >1000  ;     
+poolwd:
+       equ  >0100  ;     
+prels:
+       equ  >b134  ;     
+pressk:
+       equ  >ab4a  ;     
+prevpg:
+       equ  >20a8  ;     
+prun:
+       equ  >b56e  ;     
+putc:
+       equ  >a8e8  ;     
+puts:
+       equ  >a856  ;     
+quitf:
+       equ  >8346  ;     
+raccnt:
+       equ  >000f  ;     
+rbarbg:
+       equ  >000b  ;     
+rbarfg:
+       equ  >000c  ;     
+rbg:
+       equ  >0001  ;     
+rbold:
+       equ  >0003  ;     
+rbolit:
+       equ  >0005  ;     
+rdim:
+       equ  >0007  ;     
+rerror:
+       equ  >0008  ;     
+rital:
+       equ  >0004  ;     
+rmark:
+       equ  >000e  ;     
+rows:
+       equ  >001e  ;     
+rruler:
+       equ  >000d  ;     
+rscrpt:
+       equ  >0006  ;     
+rselbg:
+       equ  >0009  ;     
+rselfg:
+       equ  >000a  ;     
+rtext:
+       equ  >0002  ;     
+satab:
+       equ  >1400  ;     
+scheme:
+       equ  >2080  ;     
+scrtch:
+       equ  >8380  ;     
+scrtmo:
+       equ  >83d6  ;     
+setpb:
+       equ  >a3ae  ;     
+setsch:
+       equ  >abb6  ;     
+sfxown:
+       equ  >20fe  ;     
+sfxpg:
+       equ  >20f8  ;     
+sfxplay:
+       equ  >bb3a  ;     
+sfxpos:
+       equ  >20fa  ;     
+sfxst:
+       equ  >20f6  ;     
+sfxstop:
+       equ  >bb3a  ;     
+sfxwt:
+       equ  >20fc  ;     
+snddur:
+       equ  >83ce  ;     
+sndflg:
+       equ  >83fd  ;     
+sndoff:
+       equ  >b9be  ;     
+sndptc:
+       equ  >83cc  ;     
+sndtone:
+       equ  >bb02  ;     
+sound:
+       equ  >8400  ;     
+spmbxp:
+       equ  >20ae  ;     
+spmbxr:
+       equ  >20ac  ;     
+spmcnt:
+       equ  >20bc  ;     
+spmsat:
+       equ  >20be  ;     
+spmskp:
+       equ  >20e6  ;     
+spmtab:
+       equ  >20ba  ;     
+sptab:
+       equ  >3000  ;     
+stktop:
+       equ  >4000  ;     
+t80ini:
+       equ  >af92  ;     
+tmrinc:
+       equ  >83fc  ;     
+txattr:
+       equ  >20f2  ;     
+txcells:
+       equ  >20f0  ;     
+txcols:
+       equ  >20ec  ;     
+txrows:
+       equ  >20ee  ;     
+txtbuf:
+       equ  >2090  ;     
+v99flg:
+       equ  >2018  ;     
+v99nt:
+       equ  >0000  ;     
+v99r9:
+       equ  >201a  ;     
+vdpind:
+       equ  >8c06  ;     
+vdppal:
+       equ  >8c04  ;     
+vdppic:
+       equ  >20aa  ;     
+vdprd:
+       equ  >8800  ;     
+vdpsta:
+       equ  >8802  ;     
+vdpwa:
+       equ  >8c02  ;     
+vdpwd:
+       equ  >8c00  ;     
+vdpwr:
+       equ  >a0fa  ;     
+vfill:
+       equ  >a1cc  ;     
+vhide:
+       equ  >a116  ;     
+vmbr:
+       equ  >a1b6  ;     
+vmbw:
+       equ  >a14c  ;     
+vmdef:
+       equ  >0003  ;     
+vmg4:
+       equ  >0005  ;     
+vmgm1:
+       equ  >0002  ;     
+vmgm2:
+       equ  >0003  ;     
+vmmc:
+       equ  >0004  ;     
+vmnum:
+       equ  >20e8  ;     
+vmode:
+       equ  >abd4  ;     
+vmopt:
+       equ  >20ea  ;     
+vmt40:
+       equ  >0001  ;     
+vmt80:
+       equ  >0000  ;     
+vo30:
+       equ  >0001  ;     
+vodoff:
+       equ  >0200  ;     
+vopos:
+       equ  >0002  ;     
+vos16:
+       equ  >0080  ;     
+vose1:
+       equ  >0010  ;     
+vose2:
+       equ  >0020  ;     
+vose3:
+       equ  >0030  ;     
+vosmg:
+       equ  >0100  ;     
+vospr:
+       equ  >0040  ;     
+vote1:
+       equ  >0004  ;     
+vote2:
+       equ  >0008  ;     
+vote3:
+       equ  >000c  ;     
+vr1cpy:
+       equ  >83d4  ;     
+vrad:
+       equ  >a13e  ;     
+vreg:
+       equ  >abc6  ;     
+vr_back:
+       equ  >0007  ;     
+vr_bmpad:
+       equ  >0020  ;     
+vr_bmpct:
+       equ  >001f  ;     
+vr_bmph:
+       equ  >0024  ;     
+vr_bmpw:
+       equ  >0023  ;     
+vr_bmpx:
+       equ  >0021  ;     
+vr_bmpy:
+       equ  >0022  ;     
+vr_color:
+       equ  >0003  ;     
+vr_colr2:
+       equ  >000b  ;     
+vr_ecm:
+       equ  >0031  ;     
+vr_flags:
+       equ  >0032  ;     
+vr_gpuct:
+       equ  >0038  ;     
+vr_gpuhi:
+       equ  >0036  ;     
+vr_gpulo:
+       equ  >0037  ;     
+vr_hint:
+       equ  >0013  ;     
+vr_hs1:
+       equ  >001b  ;     
+vr_hs2:
+       equ  >0019  ;     
+vr_incr:
+       equ  >0030  ;     
+vr_lock:
+       equ  >0039  ;     
+vr_mode0:
+       equ  >0000  ;     
+vr_mode1:
+       equ  >0001  ;     
+vr_name:
+       equ  >0002  ;     
+vr_name2:
+       equ  >000a  ;     
+vr_page:
+       equ  >001d  ;     
+vr_palct:
+       equ  >002f  ;     
+vr_palsl:
+       equ  >0018  ;     
+vr_patt:
+       equ  >0004  ;     
+vr_sat:
+       equ  >0005  ;     
+vr_sprmx:
+       equ  >001e  ;     
+vr_spt:
+       equ  >0006  ;     
+vr_stat:
+       equ  >000f  ;     
+vr_stop:
+       equ  >0033  ;     
+vr_vs1:
+       equ  >001c  ;     
+vr_vs2:
+       equ  >001a  ;     
+vsbr:
+       equ  >a214  ;     
+vsbw:
+       equ  >a1e6  ;     
+vshift:
+       equ  >af3a  ;     
+vshow:
+       equ  >a108  ;     
+vsync:
+       equ  >a1fc  ;     
+vwad:
+       equ  >a128  ;     
+ws:
+       equ  >8300  ;     
+yesno:
+       equ  >aae6  ;     

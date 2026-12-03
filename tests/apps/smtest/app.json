@@ -1,0 +1,7 @@
+{
+  "name": "SERIAL MOUSE TEST",
+  "min_pages": 128,
+  "modules": [
+    {"name": "sm", "source": "sm.a99"}
+  ]
+}

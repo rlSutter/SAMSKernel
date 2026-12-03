@@ -35,6 +35,7 @@ and sprites. Every mode can show sprites; all but Graphics II and Multicolor can
 | `VOSPR` | sprites on (VR51 = 32); without it the sprite list is stopped |
 | `VOS16` | sprites 16 x 16 instead of 8 x 8 |
 | `VOSMG` | sprites magnified x2 |
+| `VODOFF` | the display left off at the end; `VSHOW` turns it on when the screen is drawn (`VHIDE` off again) |
 
 Beyond these, the F18A has a **second tile layer** with its own tables and scrolling, a **bitmap layer** of 4 colours or 16 (fat pixels), hardware
 scrolling and page sizes, up to 32 sprites with linking, a 64-entry palette, a GPU and more. The kernel sets them to "off" in `VMODE` and gives you `VREG`

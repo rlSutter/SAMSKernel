@@ -3,6 +3,13 @@
 * optional include, like picture.a99: COPY "bitmap.a99" into a module that
 * draws).  About 870 bytes; nothing in the kernel changes.
 *
+* IN A V9938 BUILD these routines still write 14-bit VRAM addresses
+* themselves (into an F18A-style layer a program keeps in the first 16K), so
+* R#14 must be 0 when they run: after V99WAD or V99RAD, or anything that
+* leaves R#14 set, put it back first (LI R0,>8E00 / BL @VDPWR).  F18PAINT's
+* V9938 presenter found its pen strokes on the screen instead (docs/V9938.md
+* rule 1).
+*
 * The layer (docs/VIDEO-MODES.md part 10) is a rectangle of pixels in VRAM,
 * four to a byte in both forms, a row always 64 bytes:
 *   format 2: 256 pixels a row, 2 bits a pixel, 4 colours (0-3)

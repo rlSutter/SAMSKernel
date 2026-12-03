@@ -47,6 +47,7 @@ The full comparison is in [docs/PROGRAMMERS-GUIDE.md](docs/PROGRAMMERS-GUIDE.md)
 | --- | --- |
 | [docs/PROGRAMMERS-GUIDE.md](docs/PROGRAMMERS-GUIDE.md) ([PDF](docs/PROGRAMMERS-GUIDE.pdf)) | **start here**: write an application. The PDF is built by `tools/guide_pdf.py` (pandoc, wkhtmltopdf, pypdf, reportlab) |
 | [docs/ROUTINES.md](docs/ROUTINES.md) | every kernel routine: inputs, outputs, registers used (generated from the source) |
+| [docs/V9938.md](docs/V9938.md) | a kernel for the Yamaha V9938 instead of the F18A (`"video": "v9938"`: the EVPC card, the Mechatronic 80-column card): its ports, the rules (R#14, R#15), Graphic 4, the command engine, the simulator's model |
 | [docs/VIDEO-MODES.md](docs/VIDEO-MODES.md) | every F18A display mode `VMODE` sets, with pictures: Text 80/40, Graphics I/II, Multicolor, enhanced colour, sprites, tile layer 2, the bitmap layer |
 | [docs/WORKBENCH-MANUAL.md](docs/WORKBENCH-MANUAL.md) ([PDF](docs/WORKBENCH-MANUAL.pdf)) | **the workbench user manual**: starting it, the editor's keys, the assembler's syntax and errors, tutorials, troubleshooting |
 | [docs/WORKBENCH.md](docs/WORKBENCH.md) | the workbench: an editor, a native assembler and a launcher that run on the TI itself: how it is built and what it costs |
@@ -70,7 +71,7 @@ Files that other documents name "with the outputs" or "a release output" (`RELEA
 
 ## The sources on a TI disk
 
-`python3 tools/mksources.py sources.dsk` makes a 360K disk (`SOURCES`) of the kernel's sources, `lib/` (all but `bitmap.a99`, `inflate.a99` and `tipimouse.a99`, which do not fit), the generated font and key table
+`python3 tools/mksources.py sources.dsk` makes a 360K disk (`SOURCES`) of the kernel's sources, `lib/` (all but `bitmap.a99`, `inflate.a99`, `tipimsg.a99`, `tipimouse.a99`, `sermouse.a99`, `pio.a99` and `spmpix.a99`, which do not fit) and the kernel's sources except the V9938 build's three files, the generated font and key table
 and two example programs, to read and edit on the TI; seven file names are shortened to fit a TI disk (its `SRCNOTES` file lists them).
 The kernel cannot be assembled on the TI from it yet.
 
@@ -85,7 +86,10 @@ Code that is not worth the kernel's last kilobyte but that many programs want: `
 | `lib/fixed.a99` | 8.8 fixed-point arithmetic: multiply, divide, sine, cosine, polar to velocity, arctangent, square roots; about 400 bytes; example `examples/aim` |
 | `lib/float.a99` | `FPCALL`: call the console ROM's floating-point routines by their XML code |
 | `lib/picture.a99` | pictures on the F18A's bitmap layer, from records `tools/skpic.py` makes from a PNG or a TI Artist picture |
-| `lib/tipimouse.a99` | `TMINIT`, `TMPOLL`: the TIPI's mouse (finds the card, polls it, keeps a clamped pointer and the buttons); about 330 bytes; **written from the TIPI's published description and tried only against a model of it, not on a TIPI** |
+| `lib/tipimsg.a99` | `TPFIND`, `TPSEND`, `TPRECV`: messages to and from the TIPI's Raspberry Pi with a limit on each wait and on what is kept (the exchange of the TIPI's own DSR, done here so that a Pi that is not answering gives an error, not a hang); about 380 bytes; **written from the TIPI's DSR source (Unlicense) and tried only against a model of its ports, not on a TIPI** |
+| `lib/tipimouse.a99` | `TMINIT`, `TMSETL`, `TMPOLL`: the TIPI's mouse (finds the card, lets it settle after start-up, polls it, keeps a clamped pointer and the buttons: 1 left, 2 right, 4 middle; an optional 2/3 scale of the movements, as the TIPI author's programs use); needs `lib/tipimsg.a99`, through which it talks to a card with the hardware build of its ROM, with a time limit; about 580 bytes; **written from the TIPI's published description, its DSR source and its author's programs, and tried only against models of them, not on a TIPI** |
+| `lib/sermouse.a99` | `SMINIT`, `SMPOLL`, `SMWAIT`, `SMOFF`: a serial mouse (the Microsoft protocol) on a TI RS232 card or a nanoPEB (finds it on a port, takes its bytes as they come, keeps a clamped pointer and the buttons, optionally at half speed); about 540 bytes; **F18PAINT's serial mouse code made a library, tried only against its model of the TMS9902, not on a card** |
+| `lib/pio.a99` | `PPINIT`, `PPOUT`, `PPIN`, `PPSTAT`, `PPCTL`: the parallel port by its CRU bits and data port (the TI RS232/PIO card's handshake, a second card, the enhanced printer lines); about 440 bytes; **written from a register map and the card's own DSR and tried only against a model of them, not on a card** |
 | `lib/bitmap.a99` | `BMINIT`, `BMPLOT`, `BMLINE`, `BMRECT` and friends: pixels, lines and filled rectangles on the F18A's bitmap layer (both formats, clipped); about 870 bytes |
 | `lib/inflate.a99` | `INFLATE`: unpack raw DEFLATE data (zip, gzip, PNG, zlib) memory to memory; about 1,330 bytes |
 | `lib/scroll.a99` | a scrolling tile map on the F18A's second tile layer; about 1,000 bytes; example `examples/scroll` |
@@ -118,7 +122,7 @@ python3 tests/test_kernel.py common modules    only the groups you name
 TI_CONSOLE_ROM=/path/to/console-rom TIFDC_ROM=/path/to/disk-controller-rom python3 tests/test_kernel.py rom realdsr
 ```
 
-The 74 groups: sources, dbg, sams16, tipi, hfdccru, linein, resident, poolmax, trim, textonly, fastmap, fileprog, poolscan, slotd, common, cycles, ea5, diskboot, prun, arcode, txm, exprcheck, sfx, pic, ea5run, modprog, motion, float, fixed, pixel, bitmap, inflate, tipimouse, scroll, sktiles, progress, obj2ea5, gpuws, js99er, jsgeneric, fplayout, framehook, brkflag, editorapp, sourcesdisk, jumpcheck, fileapi, dsdd, dsddworkbench, editorpages, reversi, reversiti, joystick, files2, native, nativemods, nativedisk, tiprograms, workbench, workbenchfull, boot, refusal, sams4m, ram, keys, quit, modules, files, browser, modes, modesquit, music, rom, realdsr.
+The 80 groups: sources, dbg, sams16, tipi, hfdccru, linein, resident, poolmax, trim, textonly, fastmap, fileprog, poolscan, slotd, common, cycles, ea5, diskboot, prun, arcode, txm, exprcheck, sfx, pic, ea5run, modprog, motion, float, fixed, pixel, bitmap, inflate, tipimouse, pio, scroll, sktiles, progress, obj2ea5, gpuws, js99er, jsgeneric, fplayout, framehook, brkflag, editorapp, sourcesdisk, jumpcheck, fileapi, dsdd, dsddworkbench, editorpages, reversi, reversiti, joystick, files2, native, nativemods, nativedisk, tiprograms, workbench, workbenchfull, boot, refusal, sams4m, ram, keys, quit, modules, files, browser, modes, modesquit, music, rom, realdsr, v9938, powerup, vshow, sermouse, tipimsg.
 
 The tests run the examples in `tools/sim9900.py`, a headless TMS9900 + F18A + SAMS + keyboard + stand-in disk simulator. With `TI_CONSOLE_ROM` set to your
 own copy of the 8K console ROM (a raw dump, or an EA5 image), it runs TI's real interrupt routine; with `TIFDC_ROM` set to the 8K disk controller ROM (the two 4K EPROM images joined, low half first) the file service and the
@@ -126,7 +130,7 @@ disk browser run against TI's own DSR on a WD1771 and a disk image (`tools/tifdc
 
 ## Status
 
-Version 1.40.0. All test groups pass in the simulator, including with TI's real console interrupt routine and TI's real disk controller DSR (both from your own
+Version 1.45.0. All test groups pass in the simulator, including with TI's real console interrupt routine and TI's real disk controller DSR (both from your own
 ROM images). **It has not been run on a real TI-99/4A.** The parts it shares with Press and The Lantern Coast have (paging, the keyboard, the F18A text screen, files through the disk controller); everything
 else is new since: the module system, the page pool, every other F18A mode, the music player, joysticks, several open files, cards above 1M, the workbench. js99er with a 16M SAMS has run the kernel (it found the QUIT bug fixed in 1.3.1). Run `examples/diag` and press
 CTRL T on the first real machine, then work through [docs/HARDWARE-CHECKLIST.md](docs/HARDWARE-CHECKLIST.md), whose first table records what the owner has reported so far (mostly from js99er).

@@ -1,0 +1,41 @@
+*======================================================================
+* v99det.a99 - is the video chip a V9938?  (The loader of a V9938
+* kernel: app.json "video": "v9938".  v9938.a99 has the rest.)
+*======================================================================
+* V99DET - is the video chip a V9938 (or a V9958)?  The test is the
+* chip's 128K: with R#14 = 1 a byte is written at VRAM >4000, with R#14 = 0
+* another at >0000, and with R#14 = 1 >4000 read back.  A V9938 keeps
+* both; a 9918A (or an F18A, locked or not) has no R#14 (the write lands on
+* R#6, the sprite patterns' table) and both bytes go to >0000.  R#8 = >08
+* first: 64K x 4 chips (on a 9918A that write lands on R#0, harmlessly).
+* Returns R0 = 1 for a V9938, else 0, kept in V99FLG; R#14 is left 0.
+* Destroys VRAM >0000 (and >4000).  Uses R0, R1.
+V99DET .enter
+       LI   R0,>8808           R#8: 64K chips, sprites on, colour 0 clear
+       BL   @VDPWR
+       LI   R0,>8E01           R#14 = 1: VRAM >4000 ...
+       BL   @VDPWR
+       CLR  R0
+       BL   @VWADZ
+       LI   R1,>5A00
+       MOVB R1,@VDPWD          ... holds >5A
+       LI   R0,>8E00           R#14 = 0: VRAM >0000 ...
+       BL   @VDPWR
+       CLR  R0
+       BL   @VWADZ
+       LI   R1,>A500
+       MOVB R1,@VDPWD          ... holds >A5
+       LI   R0,>8E01           R#14 = 1: >4000 again, read
+       BL   @VDPWR
+       CLR  R0
+       BL   @VRADZ
+       MOVB @VDPRD,R1
+       LI   R0,>8E00
+       BL   @VDPWR
+       CLR  R0
+       CI   R1,>5A00           kept apart: a V9938
+       JNE  V99D1
+       INC  R0
+V99D1  MOV  R0,@V99FLG
+       .leave
+       RT

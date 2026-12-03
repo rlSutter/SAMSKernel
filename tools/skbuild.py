@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """skbuild.py - build a SAMS Kernel application into a cartridge image.
 
-    python3 tools/skbuild.py APPDIR [--out DIR] [--disk [--geometry sssd|dsdd] [--disk-files FILE...]]
+    python3 tools/skbuild.py APPDIR [--edition NAME] [--out DIR] [--disk [--geometry sssd|dsdd] [--disk-files FILE...]]
 
 APPDIR holds app.json and the application's sources.  The result is
 OUT/APPNAME8.bin (default OUT: build/APPDIR-name): a FinalGROM 99 "8"
@@ -11,6 +11,17 @@ what js99er and Classic99 load.
 app.json:
   {
     "name":      "HELLO",              menu and refusal-screen name (<= 20 chars)
+    "f18_text": ["NEEDS AN F18A VIDEO CARD FOR ITS", "80-COLUMN SCREEN AND COLOR."],
+                                       optional: the two lines of the refusal screen shown without an F18A
+                                       (1-40 characters each, centered; the default is the one shown)
+    "video": "f18a",                   optional: "f18a" (the default) or "v9938": a kernel for the Yamaha V9938 (an EVPC card,
+                                         the Mechatronic 80-column card) instead of the F18A, its modes in video99.a99 and
+                                         v9938.a99, and the symbol V9938 defined for every source (-D V9938): docs/V9938.md
+    "v9938_text": ["...", "..."],      optional ("video": "v9938"): the refusal screen's two lines without a V9938
+    "v9938_pal": false,                optional ("video": "v9938"): true sets R#9's 50 Hz bit (a PAL monitor)
+    "editions": {"v9938": {...}},      optional: other builds of the same program (--edition NAME): each a set of keys
+                                         that replace the app's own ("name", "video", "disk_name" ...); the build
+                                         goes to build/APPDIR-NAME
     "min_pages": 128,                  SAMS pages required: 32, 64, 128 ... 4096
     "modprog": false,                  optional: true lets the cartridge's RUN PROGRAM FILE run module programs from disk (tools/skmodprog.py; implies "ea5"): docs/MODPROG.md
     "ea5": false,                      optional: true adds a second program to the cartridge's menu, RUN PROGRAM FILE (Editor/Assembler option 5, for programs and kernel disk programs): kernel/ea5run.a99
@@ -170,11 +181,19 @@ def ident(name):
     return re.sub(r'[^A-Z0-9]', '_', name.upper())
 
 
-def load_app(appdir):
+def load_app(appdir, edition=None):
     path = os.path.join(appdir, 'app.json')
     if not os.path.exists(path):
         die('no app.json in ' + appdir)
     app = json.load(open(path))
+    eds = app.pop('editions', {})
+    if edition is not None:
+        if edition not in eds:
+            die('app.json has no edition %r (it has: %s)' % (edition, ', '.join(sorted(eds)) or 'none'))
+        app.update(eds[edition])
+    app.setdefault('video', 'f18a')
+    if app['video'] not in ('f18a', 'v9938'):
+        die('"video" is "f18a" or "v9938"')
     name = app.get('name', '').upper()
     if not name or len(name) > 20:
         die('"name" is required, 20 characters at most')
@@ -330,6 +349,7 @@ def write_cfg(app, bdir, banks, pgfree):
         com = any(m.get('_common') for m in app['modules'])
         L.append('MODMAX EQU  %d            the largest module program this cartridge takes (docs/MODPROG.md)' % (4096 if com else 8192))
     L.append('PGFREE EQU  >%02X' % pgfree + '            first SAMS page the build leaves unassigned')
+    L.append('V99NT  EQU  %d            R#9 on a V9938: 2 = 50 Hz (app.json "v9938_pal")' % (2 if app.get('v9938_pal') else 0))
     pm = 0 if 'pool' in app['omit'] else app['pool_max_pages']       # (no pool: no bitmap)
     L.append('POOLMX EQU  %d            pages the pool can manage: pool_max_pages' % pm)
     L.append('POOLBM EQU  >%04X          the pool bitmap: at the top of the kernel\'s pages' % (0xC000 - pm // 8))
@@ -340,6 +360,16 @@ def write_cfg(app, bdir, banks, pgfree):
     open(os.path.join(bdir, 'appname.a99'), 'w').write(
         '* made by tools/skbuild.py\n       BYTE %d\n       TEXT \'%s\'\n' % (len(app['name']), app['name']))
     kb = app['min_pages'] * 4
+    key = 'v9938_text' if app['video'] == 'v9938' else 'f18_text'
+    f18_text = app.get(key, ['NEEDS A V9938: AN EVPC CARD OR THE',
+                             'MECHATRONIC 80-COLUMN CARD.'] if app['video'] == 'v9938' else
+                            ['NEEDS AN F18A VIDEO CARD FOR ITS',
+                             '80-COLUMN SCREEN AND COLOR.'])
+    if (not isinstance(f18_text, list) or len(f18_text) != 2 or
+            any(not isinstance(t, str) or not 0 < len(t) <= 40 or "'" in t
+                or not t.isascii() for t in f18_text)):
+        die('app.json: "%s" must be two lines of 1-40 ASCII characters '
+            'without a quote' % key)
     size = ('%dK' % kb)
     msg = ['* appmsg.a99 - made by tools/skbuild.py: the refusal screens and the bank table',
            'MSGSAM BYTE 8', '       STRI \'%s\'' % app['name'],
@@ -347,8 +377,8 @@ def write_cfg(app, bdir, banks, pgfree):
            '       BYTE 12', "       STRI 'OF MEMORY OR MORE TO RUN.'",
            '       BYTE 16', "       STRI 'PRESS FCTN = TO RETURN TO THE TITLE'", '       BYTE >FF',
            'MSGF18 BYTE 8', '       STRI \'%s\'' % app['name'],
-           '       BYTE 11', "       STRI 'NEEDS AN F18A VIDEO CARD FOR ITS'",
-           '       BYTE 12', "       STRI '80-COLUMN SCREEN AND COLOR.'",
+           '       BYTE 11', "       STRI '%s'" % f18_text[0],
+           '       BYTE 12', "       STRI '%s'" % f18_text[1],
            '       BYTE 16', "       STRI 'PRESS FCTN = TO RETURN TO THE TITLE'", '       BYTE >FF',
            'MSGBAD BYTE 8', '       STRI \'%s\'' % app['name'],
            '       BYTE 11', "       STRI 'THE MEMORY CARD FAILED ITS TEST AT'",
@@ -429,14 +459,15 @@ def build_appram_code(app, appdir, bdir, args):
         app['_arsize'] = 2
     else:
         tmp = bdir + '.ar'
-        r = subprocess.run([sys.executable, os.path.abspath(__file__), appdir, '--out', tmp, '--kernel-only'], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), appdir, '--out', tmp, '--kernel-only'] +
+                           (['--edition', args[args.index('--edition') + 1]] if '--edition' in args else []), capture_output=True, text=True)
         if r.returncode:
             die('the first pass (the kernel the application RAM code is assembled against) failed:\n' + r.stdout + r.stderr)
         src = os.path.join(appdir, ar['source'])
         if not re.search(r'^\s+AORG\s+>2300\b', open(src, encoding='latin-1').read(), re.M | re.I):
             die('the application RAM code is assembled at >2300: its source must say AORG >2300')
         code = asm(src, os.path.join(bdir, 'arcode.raw'), [appdir, tmp, os.path.join(ROOT, 'kernel'), os.path.join(ROOT, 'gen'), os.path.join(ROOT, 'lib')],
-                   os.path.join(bdir, 'arcode.lst'), os.path.join(bdir, 'arcodeall.equ'))
+                   os.path.join(bdir, 'arcode.lst'), os.path.join(bdir, 'arcodeall.equ'), app.get('_vdefs', []))
         if len(code) % 2:
             code += b'\0'
         if len(code) > 0x1800:
@@ -472,7 +503,7 @@ def write_disk(app, bdir, images, kincs, ksrc, args):
     every bank after bank 0 as an 8K PROGRAM file NAME/Bnn, on a disk image OUT/NAME.dsk."""
     sys.path.insert(0, os.path.join(ROOT, 'tools'))
     import skdisk
-    boot = asm(os.path.join(ksrc, 'loader.a99'), os.path.join(bdir, 'bootstrap.bin'), kincs, os.path.join(bdir, 'bootstrap.lst'), None, ['DISKBOOT'])
+    boot = asm(os.path.join(ksrc, 'loader.a99'), os.path.join(bdir, 'bootstrap.bin'), kincs, os.path.join(bdir, 'bootstrap.lst'), None, ['DISKBOOT'] + app.get('_vdefs', []))
     if len(boot) > BANK:
         die('the disk bootstrap is %d bytes: at most 8,192' % len(boot))
     name = app['disk_name']
@@ -499,10 +530,13 @@ def main():
         print(__doc__)
         sys.exit(1)
     appdir = os.path.abspath(args[0])
-    app = load_app(appdir)
+    edition = args[args.index('--edition') + 1] if '--edition' in args else None
+    app = load_app(appdir, edition)
     app['_dir'] = appdir
+    vdefs = ['V9938'] if app['video'] == 'v9938' else []
+    app['_vdefs'] = vdefs
     outdir = args[args.index('--out') + 1] if '--out' in args else \
-        os.path.join(ROOT, 'build', os.path.basename(appdir.rstrip('/')))
+        os.path.join(ROOT, 'build', os.path.basename(appdir.rstrip('/')) + ('-' + edition if edition else ''))
     bdir = os.path.abspath(outdir)
     os.makedirs(bdir, exist_ok=True)
     os.makedirs(os.path.join(ROOT, 'gen'), exist_ok=True)
@@ -559,7 +593,7 @@ def main():
     equ = os.path.join(bdir, 'kernel.equ')
     kernel = asm(os.path.join(ksrc, 'kernel.a99'), os.path.join(bdir, 'kernel.bin'), kincs,
                  os.path.join(bdir, 'kernel.lst'), equ, [OMITTABLE[o][0] for o in app['omit']] + (['WITHPRUN'] if app['prun'] else []) + (['WITHSFX'] if app['sfx'] else []) + (['WITHMOTION'] if app['motion'] else []) + (['WITHMOTHLP'] if app['motion_helpers'] else []) +
-                 (['ARCODE'] if 'appram_code' in app else []))
+                 (['ARCODE'] if 'appram_code' in app else []) + vdefs)
     labels = equ_labels(equ)
     rbytes = labels['krese'] - labels['kresb']
     for n in (res or {}).get('exports', []):
@@ -578,10 +612,10 @@ def main():
         print('kernel build ID %08X: module programs (tools/skmodprog.py) are built against this kernel.equ' % crc)
     loader = asm(os.path.join(ksrc, 'loader.a99'), os.path.join(bdir, 'loader.bin'), kincs,
                  os.path.join(bdir, 'loader.lst'), None,
-                 (['WITHEA5'] + (['WITHMODPRG'] if app['modprog'] else []) + (['WITHEA5DIAG'] if app.get('ea5_diag') else [])) if app['ea5'] else None)
+                 ((['WITHEA5'] + (['WITHMODPRG'] if app['modprog'] else []) + (['WITHEA5DIAG'] if app.get('ea5_diag') else [])) if app['ea5'] else []) + vdefs)
     ds = os.path.join(appdir, 'databank.a99')
     ds = ds if os.path.exists(ds) else os.path.join(ksrc, 'databank.a99')
-    data = asm(ds, os.path.join(bdir, 'databank.bin'), incs, os.path.join(bdir, 'databank.lst'))
+    data = asm(ds, os.path.join(bdir, 'databank.bin'), incs, os.path.join(bdir, 'databank.lst'), defs=vdefs)
     images = [loader, kernel, data]
     sizes = [('loader', len(loader)), ('kernel', len(kernel)), ('data bank', len(data))]
     built = {}
@@ -589,7 +623,7 @@ def main():
         src = os.path.join(appdir, m['source'])
         out = os.path.join(bdir, m['name'] + '.bin')
         b = asm(src, out, incs, os.path.join(bdir, m['name'] + '.lst'),
-                os.path.join(bdir, ('commonall' if m.get('_common') else m['name']) + '.equ'))   # (the module's symbols: for tests and debugging)
+                os.path.join(bdir, ('commonall' if m.get('_common') else m['name']) + '.equ'), vdefs)   # (the module's symbols: for tests and debugging)
         if m.get('_common'):
             # the common code: at >D000 (its source says AORG >D000), at most a page; the names it exports go to common.equ
             if len(b) > 4096:

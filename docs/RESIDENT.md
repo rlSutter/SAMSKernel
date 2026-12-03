@@ -66,18 +66,18 @@ An application without `"resident"` builds exactly as before.
 
 ## The budget, and what to do when it runs out
 
-The kernel may be 7,680 bytes (`>A000-BDFF`); the page-pool bitmap is at `>BE00-BFFF`. The kernel itself is 6,906 bytes:
-**about 780 bytes for resident code**, shared with every other thing you put there, and up to 480 more with a smaller pool
+The kernel may be 7,680 bytes (`>A000-BDFF`); the page-pool bitmap is at `>BE00-BFFF`. The kernel itself is 6,970 bytes (1.44.0):
+**about 710 bytes for resident code**, shared with every other thing you put there, and up to 480 more with a smaller pool
 bitmap (below). **`LINEIN` (about 1,130 bytes as resident code since it gained its scrolling field and long lines, with `RSUM` and `RCALL` in the test
-application) no longer fits the default room**: the test application declares `"pool_max_pages": 1024` (a 128-byte bitmap, room for a kernel
-of 8,064 bytes). A program that wants the line editor in the kernel's pages and has no use for a pool of more than 2,048 pages can do the same;
+application) no longer fits the default room**: the test application declares `"pool_max_pages": 512` (a 64-byte bitmap, room for a kernel
+of 8,128 bytes; until 1.43.0 it was 1,024 pages and 8,064 bytes, which 1.44.0's 56 more bytes of kernel ran past). A program that wants the line editor in the kernel's pages and has no use for a pool of more than 512 pages can do the same;
 the alternative is to `COPY` it into each module that prompts. `skbuild` refuses a kernel that runs
 into the bitmap and says how much of it is resident. The levers, in the order I would pull them (the first and the third are built; the second is not):
 
 1. **A smaller bitmap** (built: `"pool_max_pages"` in `app.json`, 1.16.0). The bitmap has one bit per page for all 4,096
    pages of a 16M card: 512 bytes. A program that declares the most pages it will ever pool (`"pool_max_pages": 256` for a 1M
    card, a multiple of 64 from 64 to 4096) gets a bitmap of pages/8 bytes (32 here) at the top of the kernel's pages, and the
-   kernel may be the difference longer: **7,680 bytes by default, 8,160 with 256 pages, 8,064 with 1,024, 8,184 with 64**.
+   kernel may be the difference longer: **7,680 bytes by default, 8,160 with 256 pages, 8,128 with 512, 8,064 with 1,024, 8,184 with 64**.
    `POOLBM`, `POOLMX` and `POOLWD` are written into `appcfg.a99` by the build; `PINIT` cuts its range to `POOLMX` (no page from
    there up is handed out, and `PRELS` ignores one); a limit at or below the first free page is refused (the pool would be
    empty). The cost: the pool cannot use the pages above the limit, so declare what the program really needs.

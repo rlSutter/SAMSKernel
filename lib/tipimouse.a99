@@ -1,40 +1,65 @@
 *======================================================================
 * tipimouse.a99 - the TIPI's mouse (an optional include, like bitmap.a99:
-* COPY "tipimouse.a99" into a module that wants a pointer).  About 330
-* bytes; nothing in the kernel changes.
+* COPY "tipimsg.a99" and "tipimouse.a99" into a module that wants a
+* pointer: it needs lib/tipimsg.a99).  About 580 bytes; nothing in the
+* kernel changes.  TMINIT finds the card, TMSETL lets the mouse settle
+* after start-up, TMPOLL moves the pointer.
 *
 * WHAT IS VERIFIED.  Nothing here has run on a TIPI.  It was written from
-* what the TIPI's authors publish, and tested against a model of that
-* (tools/sim9900.py, pi_msg): a model of this author's reading, not the
-* card.  What is read from them:
-*   - the TIPI wiki's Extension-Mouse page: ask with one byte, >20; the
-*     reply is three bytes: x movement, y movement, buttons; in the buttons
-*     byte bit 0 (value 1) is the left button, bit 1 (2) the middle, bit 2
-*     (4) the right;
-*   - the TIPI's authors on AtariAge: the card's ROM holds the address of a
-*     receive routine in the word at >4010 and of a send routine in >4012;
-*     both are called with the card's ROM on (SBO 0 at its CRU base), in
-*     the GPL workspace >83E0, R0 = the length and R1 = the buffer, with
-*     BL; the receive routine returns the count in R0; both use R0-R4.
-* NOT STATED anywhere this was found, so a guess that the hardware may
-* contradict: that the movements are signed bytes (two's complement, plus
-* = right and down), that one reply is one poll's movement, and what a
-* unit of movement is.  Another programmer's page (stuartconner.me.uk)
-* gives the buttons byte as >x8 none, >x9 left, >xA right, which does not
-* agree with the wiki's bits for the right button; this reads the wiki's.
-* So the raw reply bytes are kept (descriptor +13 to +15): if the real
-* card disagrees, a program can decode them itself.  Please report what
-* the card does.
+* what the TIPI's author and others publish, and tested against a model of
+* that (tools/sim9900.py, pi_msg): a model of this author's reading, not
+* the card.  What is read from them:
+*   - ask with one byte, >20; the reply is three bytes: x movement, y
+*     movement, buttons (the TIPI wiki's Extension-Mouse page, and the
+*     TIPI author's own programs: tipi-xb-mouse's tmouse.a99 and the mouse
+*     example in the tipi repository);
+*   - the movements are signed bytes, deltas: minus is left and up, plus
+*     is right and down (the author, 1 December 2026);
+*   - the buttons byte is the first byte of the raw PS/2 packet the TIPI
+*     forwards: bit 0 (value 1) is the left button, bit 1 (2) the RIGHT,
+*     bit 2 (4) the MIDDLE; bit 3 (8) is always set, and the bits above
+*     it are the packet's movement signs and overflows, so the byte is
+*     masked with 7, and each button is tested by its own mask, since all
+*     three can be down at once.  (The wiki page lists 2 as the middle
+*     button and 4 as the right; the author's code and Stuart Conner's
+*     page, >x8 none, >x9 left, >xA right, agree with this instead.);
+*   - the exchange with the card: on a card whose ROM is the hardware
+*     build of the TIPI's DSR (TPFIND looks), TPSEND and TPRECV do it
+*     themselves (lib/tipimsg.a99, from the DSR's source), with a limit on
+*     each wait and on the reply's length, so a Pi that does not answer
+*     gives an error instead of a hang; on any other ROM, the ROM's own
+*     routines: the address of a receive routine in the word at >4010 and
+*     of a send routine in >4012, called with the card's ROM on, in the
+*     GPL workspace >83E0, R0 = the length and R1 = the buffer, with BL
+*     (the TIPI's authors on AtariAge, and the DSR's source).  Those wait
+*     as long as the Pi takes, and write every byte it sends;
+*   - the author's own programs scale each movement by two thirds before
+*     they move a pointer, to slow it on a low resolution screen: the
+*     descriptor's +16 word asks for that (0, the start, leaves the
+*     movements as they come).
+* NOT STATED anywhere this was found, so guesses that the hardware may
+* contradict: that one reply is one poll's movement, and what a unit of
+* movement is.  The first replies after a program loads are erratic
+* (Stuart Conner's notes): TMSETL reads them away, as F18PAINT does.  The raw
+* reply bytes are kept (descriptor +13 to +15) so that a program can
+* decode them itself.  Please report what the card does.
 *
 * THE DESCRIPTOR.  20 bytes of the program's own RAM (APPRAM), one for
 * each mouse; TMINIT fills it in and TMPOLL keeps it up to date:
-*   +0  the card's CRU base          +10  the buttons now (1 left, 2 middle,
-*   +2  x, 0 to xmax                      4 right, ORed)
-*   +4  y, 0 to ymax                 +12  the request byte, >20
-*   +6  xmax                         +13  the reply: x, y, buttons (+16 is
-*   +8  ymax                              room should a fourth come)
+*   +0  the card's CRU base (the      +10  the buttons now (1 left, 2 right,
+*       high byte); +1: 0 TPSEND and       4 middle, ORed)
+*       TPRECV, 1 the ROM's routines  +12  the request byte, >20
+*   +2  x, 0 to xmax                 +13  the reply: x, y, buttons
+*   +4  y, 0 to ymax                 +16  0: movements as sent; not 0: each
+*   +6  xmax                              scaled by 2/3, toward zero, as
+*   +8  ymax                              the TIPI's own programs do
+*                                    +18  how many times to look for the
+*                                         Pi's answer at each step (TPSEND,
+*                                         TPRECV) before giving up: 65,535
+*                                         after TMINIT, about a second; 0
+*                                         waits as long as it takes
 * A program may write +2 and +4 to put the pointer somewhere (keep them
-* from 0 to xmax and 0 to ymax).
+* from 0 to xmax and 0 to ymax), +16 to choose the scale, +18 the limit.
 *
 * THE COSTS.  TMPOLL asks the Pi, which takes a good while next to a frame:
 * call it when the pointer is wanted, not as often as possible.  The TIPI's
@@ -46,17 +71,20 @@
 * TIPI, as the kernel's DSRPWR does.  A TIPI at >1100, standing in for the
 * disk controller, is found like any other.  Every card is left off.
 *
-* They keep R10 and up; R11 is the caller's, as for any BL.  Not
-* re-entrant per descriptor.  Needs the kernel's equates (WS, GPLWS).
+* They keep R10 and up (TMPOLL and TMSETL use three words of the kernel's
+* stack); R11 is the caller's, as for any BL.  Not re-entrant per
+* descriptor.  Needs the kernel's equates (WS, GPLWS) and tipimsg.a99.
 *======================================================================
 
 * TMINIT - find the TIPI and describe a mouse.  R0 = the descriptor (20
 * bytes of your RAM), R1 = xmax and R2 = ymax (0-32767: the pointer moves
 * from 0 to these, inclusive), R3 = x and R4 = y to start at (0 to xmax, 0
 * to ymax).  R0 = 0 ready; 1 no TIPI card found; 2 a card named TIPI whose
-* message routines are not where they should be (the words at >4010 and
-* >4012 are not even addresses in >4020-5FFE); 3 a limit or start is out
-* of range (nothing is touched).  No request is made.  Uses R0-R9, R12.
+* ROM is not the hardware build and whose message routines are not where
+* they should be (the words at >4010 and >4012 are not even addresses in
+* >4020-5FFE); 3 a limit or start is out of range (nothing is touched).  No
+* request is made.  The scale (+16) is set to 0, the limit (+18) to 65,535.
+* Uses R0-R9, R12.
 TMINIT MOV  R0,R6
        LI   R0,3
        MOV  R1,R1              xmax 0-32767?
@@ -71,62 +99,189 @@ TMINIT MOV  R0,R6
        JLT  TMIRET
        C    R4,R2
        JGT  TMIRET
-       LI   R12,>1000          the first card slot
-TMIS1  CI   R12,>1E00          the SAMS's: leave it be
-       JEQ  TMIS9
-       SBO  0                  this card's ROM on
-       CB   @>4000,@TMHAA      a valid header?
-       JNE  TMIS8
-       MOV  @>4008,R7          its first device
-       CI   R7,>4000           (a list inside the window)
-       JL   TMIS8
-       CI   R7,>5FF0
-       JH   TMIS8
-       C    @4(R7),@TMTPI      named TIPI?
-       JNE  TMIS8
-       C    @6(R7),@TMTPI+2
-       JNE  TMIS8
-       CB   @8(R7),@TMTPI+4
-       JEQ  TMISF
-TMIS8  SBZ  0
-TMIS9  AI   R12,>0100
-       CI   R12,>2000
-       JL   TMIS1
+       MOV  R11,R5
+       MOV  R1,R7              (TPFIND uses R1-R3)
+       MOV  R2,R8
+       MOV  R3,R9
+       CLR  R0
+       BL   @TPFIND            R0 = its CRU base, R1 = 0 ours to drive
+       MOV  R5,R11
+       MOV  R0,R12
+       JNE  TMIS0
        LI   R0,1               no TIPI
-       JMP  TMIRET
-TMISF  LI   R8,>4010           the two routines' words
-TMIS2  MOV  *R8,R7
-       CI   R7,>4020
+       RT
+TMIS0  MOV  R1,R1
+       JEQ  TMISF              the hardware build: TPSEND and TPRECV
+       SBO  0                  any other ROM: its own routines, if they
+       LI   R1,>4010           are where they should be
+TMIS2  MOV  *R1,R2
+       CI   R2,>4020
        JL   TMISB
-       CI   R7,>5FFE
+       CI   R2,>5FFE
        JH   TMISB
-       MOV  R7,R9
-       ANDI R9,1
+       MOV  R2,R3
+       ANDI R3,1
        JNE  TMISB
-       INCT R8
-       CI   R8,>4014
+       INCT R1
+       CI   R1,>4014
        JL   TMIS2
-       MOV  R12,*R6            +0 the CRU base
-       MOV  R3,@2(R6)          +2 x
+       SBZ  0
+       INC  R0                 +1 = 1: the ROM's routines
+TMISF  MOV  R0,*R6             +0 the CRU base, +1 how to talk to it
+       MOV  R9,@2(R6)          +2 x
        MOV  R4,@4(R6)          +4 y
-       MOV  R1,@6(R6)          +6 xmax
-       MOV  R2,@8(R6)          +8 ymax
+       MOV  R7,@6(R6)          +6 xmax
+       MOV  R8,@8(R6)          +8 ymax
        CLR  @10(R6)            +10 no buttons
+       CLR  @16(R6)            +16 movements as sent
+       SETO @18(R6)            +18 the looks at each step: 65,535
        LI   R0,>2000
        MOVB R0,@12(R6)         +12 the request
        CLR  R0                 ready
-       JMP  TMISC
-TMISB  LI   R0,2
-TMISC  SBZ  0                  the card off
+       RT
+TMISB  SBZ  0
+       LI   R0,2
 TMIRET RT
 
 * TMPOLL - ask for the mouse and move the pointer.  R0 = the descriptor.
-* R0 = 0 done; 1 the reply was not three bytes (nothing changes).  Either
-* way R1 = x, R2 = y, R3 = the buttons now (1 left, 2 middle, 4 right) and
+* R0 = 0 done; 1 the reply was not three bytes; 2 the Pi did not answer
+* in time (either way nothing changes).  Either
+* way R1 = x, R2 = y, R3 = the buttons now (1 left, 2 right, 4 middle) and
 * R4 = the buttons pressed since the last poll (not held then, held now;
 * 0 after a failed poll).  Slow: it asks the Pi.  Uses R0-R9, R12.
-TMPOLL MOV  R0,R6
-       MOV  *R6,R12            the card's CRU base
+TMPOLL MOV  R11,R5
+       MOV  R0,R6
+       BL   @TMXCH             ask: R8 = the bytes received
+       MOV  R5,R11
+       MOV  @2(R6),R1          x
+       MOV  @4(R6),R2          y
+       MOV  @10(R6),R3         the buttons
+       CLR  R4
+       CI   R8,3
+       JEQ  TMPD
+       LI   R0,1               not a reply
+       INC  R8
+       JNE  TMPF
+       INC  R0                 2: no answer
+TMPF   RT
+TMPD   MOV  R11,R5
+       MOVB @13(R6),R0         the x movement, a signed byte
+       SRA  R0,8
+       BL   @TMSCL
+       A    R0,R1
+       MOV  R1,R1
+       JGT  TMPX1
+       CLR  R1                 not left of 0
+TMPX1  C    R1,@6(R6)
+       JLE  TMPX2
+       MOV  @6(R6),R1          not right of xmax
+TMPX2  MOVB @14(R6),R0         the y movement
+       SRA  R0,8
+       BL   @TMSCL
+       A    R0,R2
+       MOV  R2,R2
+       JGT  TMPY1
+       CLR  R2
+TMPY1  C    R2,@8(R6)
+       JLE  TMPY2
+       MOV  @8(R6),R2
+TMPY2  MOV  R5,R11
+       MOVB @15(R6),R3         the buttons byte
+       SRL  R3,8
+       ANDI R3,7            bit 3 is always set; 4-7 are the packet's
+       MOV  R3,R4
+       SZC  @10(R6),R4         what was not held before
+       MOV  R1,@2(R6)
+       MOV  R2,@4(R6)
+       MOV  R3,@10(R6)
+       CLR  R0
+       RT
+
+* TMSETL - let the mouse settle after start-up.  The TIPI's first replies
+* after a program loads can carry movement that the mouse did not make
+* (Stuart Conner's notes; F18PAINT reads them away as this does).  Asks
+* the card until a reply has no movement, then four times more, and drops
+* every reply: the pointer does not move.  The buttons held in the last
+* reply become the buttons held now (+10), so a button already down is not
+* reported as a new press by the next TMPOLL.  R0 = the descriptor (after
+* TMINIT), R1 = how many replies at most (0 means 65,536).  R0 = 0
+* settled; 1 a reply was not three bytes (it stops there); 2 the limit came
+* first; 3 the Pi did not answer in time.  Each reply asks the Pi: call it
+* once, at start-up.  Uses R0-R9, R12.
+TMSETL MOV  R11,R5
+       MOV  R0,R6
+       MOV  R1,R3              the limit
+       SETO R4                 not still yet
+TMS1   BL   @TMXCH
+       CI   R8,3
+       JNE  TMSBAD
+       MOV  R4,R4
+       JLT  TMS3               still looking for a reply with no movement
+       DEC  R4                 one of the four after it
+       JEQ  TMSOK
+       JMP  TMS4
+TMS3   MOVB @13(R6),R0         x and y movement both 0?
+       SRL  R0,8
+       MOVB @14(R6),R1
+       SRL  R1,8
+       SOC  R1,R0
+       JNE  TMS4
+       LI   R4,4               still: four more, dropped too
+TMS4   DEC  R3
+       JNE  TMS1
+       LI   R0,2               the limit came first
+       JMP  TMSX
+TMSBAD LI   R0,1               not a reply
+       INC  R8
+       JNE  TMSX
+       LI   R0,3               no answer
+       JMP  TMSX
+TMSOK  MOVB @15(R6),R0         the buttons held now
+       SRL  R0,8
+       ANDI R0,7
+       MOV  R0,@10(R6)
+       CLR  R0
+TMSX   MOV  R5,R11
+       RT
+
+* TMXCH - one exchange with the card: the request byte (+12) sent, three
+* bytes asked for into +13.  R6 = the descriptor.  R8 = the bytes
+* received.  Uses R0, R2, R7, R8, R12.
+TMXCH  MOV  *R6,R0
+       MOV  R0,R7
+       ANDI R7,>00FF           +1: how to talk to the card
+       JNE  TMXRM              1: the ROM's routines
+       DECT R10                0: TPSEND and TPRECV, with the time limit
+       MOV  R11,*R10
+       DECT R10
+       MOV  R3,*R10
+       MOV  @18(R6),R3         the looks at each step
+       MOV  R6,R1
+       AI   R1,12              the request byte
+       LI   R2,1
+       BL   @TPSEND
+       MOV  R0,R0
+       JNE  TMXTO
+       MOV  *R6,R0
+       MOV  R6,R1
+       AI   R1,13              the reply, three bytes at most
+       LI   R2,3
+       BL   @TPRECV
+       MOV  R1,R8              the bytes kept
+       CI   R0,1
+       JEQ  TMXTO
+       MOV  R0,R0
+       JEQ  TMXR
+       LI   R8,4               longer than three: not a reply
+       JMP  TMXR
+TMXTO  SETO R8                 no answer
+TMXR   MOV  *R10+,R3
+       MOV  *R10+,R11
+       RT
+* the ROM's routines (they wait as long as the Pi takes, and write every
+* byte it sends: a reply of more than three bytes runs over +16)
+TMXRM  MOV  *R6,R12            the card's CRU base
+       ANDI R12,>FF00          (without +1)
        SBO  0                  its ROM on
        MOV  R12,@>83F8         (the routines' R12, as a DSR gets it)
        MOV  R6,R7
@@ -149,44 +304,23 @@ TMPOLL MOV  R0,R6
        LWPI WS
        MOV  @>83E0,R8          the bytes received
        SBZ  0                  the card off
-       MOV  @2(R6),R1          x
-       MOV  @4(R6),R2          y
-       MOV  @10(R6),R3         the buttons
-       CLR  R4
-       CI   R8,3
-       JEQ  TMPD
-       LI   R0,1               not a reply
-       RT
-TMPD   MOVB @13(R6),R0         the x movement, a signed byte
-       SRA  R0,8
-       A    R0,R1
-       MOV  R1,R1
-       JGT  TMPX1
-       CLR  R1                 not left of 0
-TMPX1  C    R1,@6(R6)
-       JLE  TMPX2
-       MOV  @6(R6),R1          not right of xmax
-TMPX2  MOVB @14(R6),R0         the y movement
-       SRA  R0,8
-       A    R0,R2
-       MOV  R2,R2
-       JGT  TMPY1
-       CLR  R2
-TMPY1  C    R2,@8(R6)
-       JLE  TMPY2
-       MOV  @8(R6),R2
-TMPY2  MOVB @15(R6),R3         the buttons byte
-       SRL  R3,8
-       ANDI R3,7
-       MOV  R3,R4
-       SZC  @10(R6),R4         what was not held before
-       MOV  R1,@2(R6)
-       MOV  R2,@4(R6)
-       MOV  R3,@10(R6)
-       CLR  R0
        RT
 
-TMHAA  BYTE >AA
-       EVEN
-* a device list entry's name: its length byte, then TIPI
-TMTPI  DATA >0454,>4950,>4900
+* the movement in R0 (a signed word), scaled if the descriptor says so:
+* 2/3 of it, the fraction dropped toward zero.  Uses R0, R7-R9.
+TMSCL  MOV  @16(R6),R7
+       JEQ  TMSCR              as sent
+       MOV  R0,R7
+       ABS  R0
+       A    R0,R0              twice its size
+       MOV  R0,R9
+       CLR  R8
+       LI   R0,3
+       DIV  R0,R8              R8 = that over 3
+       MOV  R8,R0
+       MOV  R7,R7              was it minus?
+       JLT  TMSN
+TMSCR  RT
+TMSN   NEG  R0
+       RT
+

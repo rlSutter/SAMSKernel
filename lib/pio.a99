@@ -1,0 +1,276 @@
+*======================================================================
+* pio.a99 - the parallel port (PIO) by its CRU bits and data port (an
+* optional include, like tipimouse.a99: COPY "pio.a99" into a module that
+* sends or reads bytes).  About 400 bytes; nothing in the kernel changes.
+* (To print through the DSR use the device PIO or PI.PIO with the file
+* calls; this is for a program that drives the port itself.)
+*
+* WHAT IS VERIFIED.  Nothing here has run on a card.  It was written from
+* the register map in PIO-NewStnd1a.pdf (the standard TI PIO and the
+* "enhanced" map of a new dedicated PIO) and from the disassembly of the TI
+* RS232/PIO card's own DSR (ti-rs232-card.src), and tested against a model of
+* those in tools/sim9900.py (pp_card): a model of this author's reading, not
+* of a card.  What is read:
+*   - the card's ROM (and with it the port) is on while CRU bit 0 is 1;
+*   - bit 1 is the direction: 1 = input, 0 = output; the data byte is read
+*     or written at the data port (>5000 on the TI's card);
+*   - bit 2 is the handshake out (the document: STROBE*, idle high), TB 2
+*     the handshake in; bit 3 the spare output, TB 3 the spare input;
+*   - the TI DSR's handshake, copied here.  To WRITE a byte it makes the
+*     port an output, waits until TB 2 reads 1 (the other end is ready; the
+*     document calls TB 2 "handshake ready (BUSY)", and the DSR waits for a
+*     1), writes the byte, sets bit 2 low, waits until TB 2 reads 0 (the
+*     other end took it), and sets bit 2 high again.  To READ it makes the
+*     port an input, sets bit 2 low ("ready to receive"), waits until TB 2
+*     reads 1 (a byte is there), reads the port, and sets bit 2 high.  The
+*     DSR leaves the port an input after a read; PPIN makes it an output
+*     again;
+*   - the enhanced map adds the printer status lines (TB 8 paper out, TB 9
+*     select, TB 11 error) and control lines (bit 10 auto linefeed, bit 12
+*     initialise, bit 13 select printer).
+* NOT STATED, so guesses a card may contradict: that the new dedicated PIO
+* answers the TI DSR's handshake the same way (the descriptor's flag >0002
+* turns the sense of TB 2 round, and flag >0004 drops the wait for the
+* acknowledgement, for a receiver that only wants a strobe pulse), and that
+* a data byte need not be held after the strobe goes high.  Please report
+* what a card does.
+*
+* THE DESCRIPTOR.  8 bytes of the program's own RAM, one for each port:
+*   +0  the card's CRU base (R12's value: >1300 the TI RS232/PIO card, >1500
+*       a second one; >1000 and >1020 the new map's PIO1 and PIO2)
+*   +2  the data port's address (>5000; the new map's PIO2 has >5002)
+*   +4  the polls a routine makes of TB 2 before it gives up (0 means
+*       65,536); PPOUT may wait twice, once for each end of the handshake
+*   +6  flags: >0001 the enhanced registers exist (TB 8, 9, 11, bits 10, 12,
+*       13); >0002 TB 2 reads 0 when the other end is ready, not 1; >0004
+*       no handshake: PPOUT pulses the strobe without waiting for the
+*       acknowledgement, PPIN reads at once
+* Every routine takes the descriptor's address in R0.
+*
+* The card's ROM is mapped into >4000-5FFF while a routine runs, the window
+* the SAMS registers use; the kernel leaves its registers off between its
+* own calls.  Interrupts must be masked (LIMI 0), as everywhere in the
+* kernel.  Every routine leaves the card's ROM off.  They keep R10 and up;
+* R11 is the caller's, as for any BL.  Needs the kernel's equates.
+*======================================================================
+
+* the bases and ports named in the document, for PPINIT
+PPCRU1 EQU  >1300              the TI RS232/PIO card (a second: >1500)
+PPCRU2 EQU  >1500
+PPNEW1 EQU  >1000              the new map's PIO1 and PIO2
+PPNEW2 EQU  >1020
+PPDAT  EQU  >5000              the data port (the new map's PIO2: >5002)
+
+* PPINIT - describe a port and set it up.  R0 = the descriptor (8 bytes of
+* your RAM), R1 = the CRU base, R2 = the data port's address, R3 = the polls,
+* R4 = the flags.  Looks for the card (its ROM's first byte, >AA, at
+* >4000), makes the port an output and the strobe high (idle).  R0 = 0
+* ready; 1 no card there; 3 an argument is out of range (R1 not even in
+* >1000-1FFE, R2 not even in >5000-5FFE, R4 over 7: nothing is touched).
+* Uses R0-R7, R12.
+PPINIT MOV  R0,R6
+       LI   R0,3
+       MOV  R1,R5
+       ANDI R5,>0001
+       JNE  PPIRET
+       CI   R1,>1000
+       JL   PPIRET
+       CI   R1,>1FFE
+       JH   PPIRET
+       MOV  R2,R5
+       ANDI R5,>0001
+       JNE  PPIRET
+       CI   R2,>5000
+       JL   PPIRET
+       CI   R2,>5FFE
+       JH   PPIRET
+       CI   R4,7
+       JH   PPIRET
+       MOV  R1,*R6             +0 the CRU base
+       MOV  R2,@2(R6)          +2 the data port
+       MOV  R3,@4(R6)          +4 the polls
+       MOV  R4,@6(R6)          +6 the flags
+       MOV  R1,R12
+       SBO  0                  the card's ROM on
+       LI   R0,1
+       CB   @>4000,@PPHAA      is there a card?
+       JNE  PPINO
+       SBZ  1                  output
+       SBO  2                  strobe idle
+       CLR  R0
+PPINO  SBZ  0
+PPIRET RT
+
+* PPOUT - send a byte.  R0 = the descriptor, R1 = the byte (in the high
+* byte).  The TI DSR's handshake: makes the port an output, waits for the
+* other end to be ready, writes the byte, sets the strobe low, waits for the
+* acknowledgement, sets the strobe high (see the notes above; flag >0004
+* leaves out the wait for the acknowledgement).  R0 = 0 sent; 1 the other
+* end was never ready (nothing was written or strobed); 2 no acknowledgement
+* (the byte was presented and strobed, and the strobe is high again).  Uses
+* R0-R7, R12.
+PPOUT  MOV  R0,R6
+       MOV  *R6,R12
+       SBO  0
+       SBZ  1                  output
+       MOV  @4(R6),R7          the polls
+       MOV  @6(R6),R5
+       ANDI R5,>0002
+       JNE  PPOL
+PPOH   TB   2                  ready reads 1
+       JEQ  PPOG
+       DEC  R7
+       JNE  PPOH
+       JMP  PPOT
+PPOL   TB   2                  ready reads 0
+       JNE  PPOG
+       DEC  R7
+       JNE  PPOL
+PPOT   LI   R0,1               never ready
+       JMP  PPOE
+PPOG   MOV  @2(R6),R5
+       MOVB R1,*R5             the byte on the data lines
+       SBZ  2                  strobe low
+       MOV  @6(R6),R5
+       ANDI R5,>0004
+       JNE  PPOK               no handshake: strobe high at once
+       MOV  @4(R6),R7
+       MOV  @6(R6),R5
+       ANDI R5,>0002
+       JNE  PPAL
+PPAH   TB   2                  acknowledged: TB 2 reads 0
+       JNE  PPOK
+       DEC  R7
+       JNE  PPAH
+       JMP  PPAT
+PPAL   TB   2                  acknowledged: TB 2 reads 1
+       JEQ  PPOK
+       DEC  R7
+       JNE  PPAL
+PPAT   SBO  2
+       LI   R0,2               not acknowledged
+       JMP  PPOE
+PPOK   SBO  2                  strobe high
+       CLR  R0
+PPOE   SBZ  0
+       RT
+
+* PPIN - read a byte.  R0 = the descriptor.  The TI DSR's handshake: makes
+* the port an input, sets the strobe low (ready to receive), waits for the
+* other end to put a byte there, reads it, sets the strobe high, and makes
+* the port an output again (flag >0004: just the read).  R0 = 0 and R1 = the
+* byte in the high byte (the low byte 0); or R0 = 1 and R1 = 0 if no byte
+* came (the strobe is high again).  Uses R0-R7, R12.
+PPIN   MOV  R0,R6
+       MOV  *R6,R12
+       SBO  0
+       SBO  1                  input
+       CLR  R2                 0: no handshake
+       MOV  @6(R6),R5
+       ANDI R5,>0004
+       JNE  PPING
+       SETO R2
+       SBZ  2                  ready to receive
+       MOV  @4(R6),R7
+       MOV  @6(R6),R5
+       ANDI R5,>0002
+       JNE  PPIL
+PPIH   TB   2                  a byte is there: TB 2 reads 1
+       JEQ  PPING
+       DEC  R7
+       JNE  PPIH
+       JMP  PPINT
+PPIL   TB   2                  a byte is there: TB 2 reads 0
+       JNE  PPING
+       DEC  R7
+       JNE  PPIL
+PPINT  CLR  R1
+       LI   R0,1               none came
+       JMP  PPINE
+PPING  MOV  @2(R6),R5
+       CLR  R1
+       MOVB *R5,R1             read the data lines
+       CLR  R0
+PPINE  MOV  R2,R2
+       JEQ  PPINX
+       SBO  2                  strobe high
+PPINX  SBZ  1                  output again
+       SBZ  0
+       RT
+
+* PPSTAT - read the status lines.  R0 = the descriptor.  R1 = the bits TB
+* reads, one each: >0080 TB 2 (the handshake in; 1 = the other end is ready,
+* as the TI DSR takes it), >0040 TB 3 (the spare input / ACK), and with the
+* enhanced flag >0020 paper out (TB 8), >0010 select (TB 9), >0008 error
+* (TB 11); the flag >0002 does not change them.  Uses R0-R6, R12.
+PPSTAT MOV  R0,R6
+       MOV  *R6,R12
+       SBO  0
+       CLR  R1
+       TB   2
+       JNE  PPS1
+       AI   R1,>0080
+PPS1   TB   3
+       JNE  PPS2
+       AI   R1,>0040
+PPS2   MOV  @6(R6),R5
+       ANDI R5,>0001
+       JEQ  PPSE
+       TB   8
+       JNE  PPS3
+       AI   R1,>0020
+PPS3   TB   9
+       JNE  PPS4
+       AI   R1,>0010
+PPS4   TB   11
+       JNE  PPSE
+       AI   R1,>0008
+PPSE   SBZ  0
+       RT
+
+* PPCTL - set the output lines.  R0 = the descriptor, R1 = the levels, one
+* bit each: >0001 the strobe (bit 2; PPOUT and PPIN drive it themselves),
+* >0010 the spare output (bit 3), and with the enhanced flag >0002 auto
+* linefeed (bit 10), >0004 initialise (bit 12), >0008 select printer (bit
+* 13).  A line whose bit is 1 is set high, 0 low.  Uses R0-R6, R12.
+PPCTL  MOV  R0,R6
+       MOV  *R6,R12
+       SBO  0
+       MOV  R1,R5
+       ANDI R5,>0001
+       JEQ  PPC1
+       SBO  2
+       JMP  PPC2
+PPC1   SBZ  2
+PPC2   MOV  R1,R5
+       ANDI R5,>0010
+       JEQ  PPC3
+       SBO  3
+       JMP  PPC4
+PPC3   SBZ  3
+PPC4   MOV  @6(R6),R5
+       ANDI R5,>0001
+       JEQ  PPCE
+       MOV  R1,R5
+       ANDI R5,>0002
+       JEQ  PPC5
+       SBO  10
+       JMP  PPC6
+PPC5   SBZ  10
+PPC6   MOV  R1,R5
+       ANDI R5,>0004
+       JEQ  PPC7
+       SBO  12
+       JMP  PPC8
+PPC7   SBZ  12
+PPC8   MOV  R1,R5
+       ANDI R5,>0008
+       JEQ  PPC9
+       SBO  13
+       JMP  PPCE
+PPC9   SBZ  13
+PPCE   SBZ  0
+       RT
+
+PPHAA  BYTE >AA
+       EVEN

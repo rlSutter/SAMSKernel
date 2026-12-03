@@ -1,0 +1,300 @@
+*======================================================================
+* video99.a99 - the display modes of a V9938 kernel (app.json "video":
+* "v9938"), in place of video.a99: the same routines (LDSCHM SETSCH VREG
+* VMODE VSHIFT T80INI) for the V9938's modes.  VMODE sets Text 80 (the
+* V9938's Text 2: 24 rows, or 26 with VO30), Text 40, Graphics I,
+* Graphics II, Multicolor (the 9918A's, sprite mode 1) and Graphic 4
+* (VMG4: 256 x 192 in 16 colours, sprite mode 2).  The F18A's options
+* that the V9938 lacks (VOPOS, enhanced colour) are dropped; there is no
+* attribute per position, so TXATTR is always 0.  docs/V9938.md.
+*======================================================================
+
+* LDSCHM - load colour scheme SCHEME (0-4) into palette entries 0-15
+* (F18PAL is V99PAL in this kernel: 3 bits a component).  Maps the data
+* bank into slot B and puts back what was there.  Uses R0-R4, R7, R12.
+LDSCHM .enter
+       MOV  @CURBE,R0
+       .push R0
+       MOV  @CURBF,R0
+       .push R0
+       LI   R0,PGDATA
+       BL   @PAGEB
+       MOV  @SCHEME,R1         scheme * 32 bytes
+       SLA  R1,5
+       AI   R1,DSCHEM
+       CLR  R0
+       LI   R2,16
+       BL   @V99PAL
+       .pop R1                 slot B back, as it was
+       .pop R0
+       BL   @SETPB
+       .leave
+       RT
+
+* SETSCH - make colour scheme R0 (0-4) the current one and load it.
+* Uses R0-R4, R7, R12.
+SETSCH .enter
+       MOV  R0,@SCHEME
+       BL   @LDSCHM
+       .leave
+       RT
+
+* VREG - write V9938 register R0 (0-46) with the byte in the high half of
+* R1.  (R#24-R#31 do not exist; R#32-R#46 are the command engine's.)  Uses
+* R0, R1.
+VREG   SRL  R1,8                the value, as the low byte
+       SWPB R0
+       ORI  R0,>8000           >80 | the register number, in the high byte
+       SOC  R1,R0
+       B    @VDPWR
+
+* VMODE - set the display mode.  R0 = the base mode (VMT80, VMT40, VMGM1,
+* VMGM2, VMMC, VMG4), R1 = options: VO30 (Text 80: 26 rows), VOSPR, VOS16,
+* VOSMG, VODOFF; the others are dropped.  Waits for the command engine,
+* turns the display off, writes R#0-R#23, clears the screen's tables
+* (Graphic 4: page 1 by the engine, the sprites ended at the first), loads
+* the glyphs (the text modes and Graphics I) and the colour scheme, sets the
+* text routines' variables and turns the display on (unless VODOFF: then
+* VSHOW does).  In Graphic 4 colour 0 is
+* palette entry 0 (R#8's TP bit), not the backdrop.  Uses R0-R9, R12 and
+* what PAGEB uses; slot B is left as it was.
+VMODE  .enter
+       MOV  R0,@VMNUM
+       ANDI R1,VOSPR+VOS16+VOSMG+VO30+VODOFF
+       MOV  R1,@VMOPT
+       BL   @V99WT             no command running
+       LI   R0,>81A0           R#1: display off while we work
+       BL   @VDPWR
+       MOV  @VMNUM,R2          R#0-R#7 from MODTAB: 8 words a mode
+       SLA  R2,4
+       AI   R2,MODTAB
+       LI   R3,8
+VM2    MOV  *R2+,R0
+       BL   @VDPWR
+       DEC  R3
+       JNE  VM2
+       LI   R2,VMCONS          R#10 ... R#23
+VM3A   MOV  *R2+,R0
+       JEQ  VM3
+       BL   @VDPWR
+       JMP  VM3A
+VM3    LI   R0,>8808           R#8: 64K chips, colour 0 the backdrop
+       LI   R1,>8B00           R#11: sprite tables in the first 32K
+       CLR  R4                 R#9's line count
+       MOV  @VMNUM,R2
+       CI   R2,VMG4
+       JNE  VM3B
+       LI   R0,>8828           Graphic 4: colour 0 is entry 0 (TP)
+       LI   R1,>8B01           the sprite attributes at >0FE00
+       MOV  @VMOPT,R2
+       ANDI R2,VOSPR
+       JNE  VM3B
+       ORI  R0,>0002           no sprites: SPD
+VM3B   BL   @VDPWR
+       MOV  R1,R0
+       BL   @VDPWR
+       MOV  @VMNUM,R2          Text 80 with VO30: 212 lines, 26 rows
+       JNE  VM3C
+       MOV  @VMOPT,R2
+       ANDI R2,VO30
+       JEQ  VM3C
+       LI   R4,>0080
+VM3C   MOV  @V99R9,R0          R#9: the 50 Hz bit, the line count
+       SOC  R4,R0
+       ORI  R0,>8900
+       BL   @VDPWR
+       MOV  @VMNUM,R1          the geometry the text routines use
+       SLA  R1,1
+       MOV  @COLTAB(R1),@TXCOLS
+       LI   R0,24
+       MOV  R4,R4
+       JEQ  VM6
+       LI   R0,26
+VM6    MOV  R0,@TXROWS
+       MOV  @TXCOLS,R2
+       MPY  R0,R2              R2:R3 = columns * rows
+       MOV  R3,@TXCELLS
+       LI   R0,NAMTAB
+       MOV  @VMNUM,R1
+       CI   R1,VMGM2
+       JNE  VM7
+       LI   R0,NAMGM2
+VM7    MOV  R0,@NAMBAS
+       CLR  @TXATTR            no attribute table on a V9938
+       BL   @VMTAB             the tables, the glyphs, the palette
+       MOV  @VMNUM,R1          last: display on, with the sprite size bits
+       SLA  R1,1
+       MOV  @VR1TAB(R1),R2
+       MOV  @VMOPT,R1
+       ANDI R1,VOS16           16 x 16 sprites: R#1 bit 1
+       JEQ  VM8
+       ORI  R2,>0002
+VM8    MOV  @VMOPT,R1
+       ANDI R1,VOSMG           magnified: bit 0
+       JEQ  VM9
+       ORI  R2,>0001
+VM9    SWPB R2
+* the console's copy, used when it blanks the screen, and VSHOW's value
+       MOVB  R2,@VR1CPY
+       SWPB R2
+       MOV  @VMOPT,R1
+       ANDI R1,VODOFF          left off: VSHOW turns it on
+       JEQ  VM9A
+       ANDI R2,>FFBF           R#1 bit 6 (>40): the display
+VM9A   MOV  R2,R0
+       ORI  R0,>8100
+       BL   @VDPWR
+       .leave
+       RT
+
+* VMTAB - the VRAM tables for the mode VMODE has just set up.  Uses R0-R9.
+VMTAB  .enter
+       MOV  @VMNUM,R0
+       CI   R0,VMGM2
+       JEQ  VT2                Graphics II
+       CI   R0,VMMC
+       JEQ  VT3                Multicolor
+       CI   R0,VMG4
+       JNE  VT0
+       B    @VT6               Graphic 4
+* text-like: Text 80, Text 40, Graphics I
+VT0    MOV  @NAMBAS,R0         the name table: spaces
+       LI   R1,>2000
+       MOV  @TXCELLS,R2
+       BL   @VFILL
+       LI   R0,ATRTAB          Text 80's blink table (R#3, R#10): none
+       CLR  R1
+       LI   R2,272
+       BL   @VFILL
+       MOV  @VMNUM,R0          Graphics I's own colour table: text on the page
+       CI   R0,VMGM1
+       JNE  VT1B
+       LI   R0,GM1CT
+       LI   R1,(RTEXT*16+RBG)*256
+       LI   R2,32
+       BL   @VFILL
+VT1B   MOV  @CURBE,R0          the glyphs, from the data bank
+       .push R0
+       MOV  @CURBF,R0
+       .push R0
+       LI   R0,PGDATA
+       BL   @PAGEB
+       LI   R0,PATTAB
+       LI   R1,DGLYPH
+       LI   R2,2048
+       BL   @VMBW
+       .pop R1
+       .pop R0
+       BL   @SETPB
+       JMP  VT4
+VT2    LI   R0,GM2PT           Graphics II: patterns blank ...
+       CLR  R1
+       LI   R2,6144
+       BL   @VFILL
+       LI   R0,GM2CT           ... colours text on the page ...
+       LI   R1,(RTEXT*16+RBG)*256
+       LI   R2,6144
+       BL   @VFILL
+       LI   R0,NAMGM2          ... names 0-255 three times
+       BL   @VWAD
+       CLR  R1
+       LI   R2,768
+VT2A   MOVB R1,@VDPWD
+       AI   R1,>0100
+       DEC  R2
+       JNE  VT2A
+       JMP  VT4
+VT3    MOV  @NAMBAS,R0         Multicolor: names and the colour blocks blank
+       CLR  R1
+       MOV  @TXCELLS,R2
+       BL   @VFILL
+       LI   R0,PATTAB
+       CLR  R1
+       LI   R2,2048
+       BL   @VFILL
+VT4    LI   R0,SATAB           no sprites: the attribute table clear
+       MOV  @VMNUM,R1
+       CI   R1,VMGM2
+       JNE  VT5
+       LI   R0,GM2SAT
+VT5    CLR  R1
+       LI   R2,256
+       BL   @VFILL
+       LI   R0,SATAB           (Y >D0 ends the list)
+       MOV  @VMNUM,R1
+       CI   R1,VMGM2
+       JNE  VT5A
+       LI   R0,GM2SAT
+VT5A   LI   R1,>D000
+       BL   @VSBW
+       JMP  VT9
+* Graphic 4: page 1, all 256 lines (the screen and the sprite tables), colour
+* 0 by the engine (HMMV); then the sprites ended at the first (Y = 216)
+VT6    LI   R1,G4CLR
+       BL   @V99CMD
+       BL   @V99WT
+       LI   R0,G4SAT
+       CLR  R1
+       BL   @V99WAD
+       LI   R0,>D800
+       MOVB R0,@VDPWD
+VT9    BL   @LDSCHM            the colour scheme
+       .leave
+       RT
+* HMMV: (0, 256) 256 x 256, byte 0
+G4CLR  BYTE 0,0,0,0,0,0,0,1,0,1,0,1,0,0,>C0
+       EVEN
+
+* the base registers of each mode: R#0 to R#7, (>80|reg)<<8 | value; the
+* display is off here, on at the end of VMODE (VR1TAB)
+MODTAB DATA >8004,>81B0,>8203,>832F,>8403,>8528,>8606,>8721      Text 80
+       DATA >8000,>81B0,>8200,>8328,>8403,>8528,>8606,>8721      Text 40
+       DATA >8000,>81A0,>8200,>8327,>8403,>8528,>8606,>8721      Graphics I
+       DATA >8002,>81A0,>8206,>83FF,>8403,>8538,>8607,>8721      Graphics II
+       DATA >8000,>81A8,>8200,>8300,>8403,>8528,>8606,>8721      Multicolor
+       DATA >8006,>81A0,>823F,>83FF,>8403,>85FF,>861E,>8700      Graphic 4
+VR1TAB DATA >00F0,>00F0,>00E0,>00E0,>00E8,>00E0
+COLTAB DATA 80,40,32,32,32,32
+* R#10, R#14-R#19, R#23: no high table bits, R#14 and R#15 0, the palette
+* pointer and R#17 0, no adjust, no line interrupt, no vertical scroll
+VMCONS DATA >8A00,>8E00,>8F00,>9000,>9100,>9200,>9300,>9700,0
+
+* VSHIFT - move R2 rows of TXCOLS bytes in VRAM from R0 to R1: R3 = 0
+* forwards, 2 backwards (R0 and R1 then point at the last byte of each
+* block).  The V9938 has no DMA in the text modes: the CPU moves the bytes,
+* one by one (slowly: NODMA is set, so a program redraws rows instead).
+* Uses R0-R4.
+VSHIFT .enter
+       .push R5
+       .push R6
+       MOV  @TXCOLS,R4
+       MPY  R2,R4              R4:R5 = the bytes
+       MOV  R0,R6              the source
+       LI   R4,1               the step
+       MOV  R3,R3
+       JEQ  VSH1
+       NEG  R4
+VSH1   MOV  R6,R0
+       BL   @VRAD
+       MOVB @VDPRD,R2
+       MOV  R1,R0
+       BL   @VWAD
+       MOVB R2,@VDPWD
+       A    R4,R6
+       A    R4,R1
+       DEC  R5
+       JNE  VSH1
+       .pop R6
+       .pop R5
+       .leave
+       RT
+
+* T80INI - the boot mode: Text 80 (26 rows on the V9938), and NODMA set
+* (there is no DMA engine for text).  Uses what VMODE uses.
+T80INI .enter
+       LI   R0,VMT80
+       LI   R1,VMDEF
+       BL   @VMODE
+       SETO @NODMA
+       .leave
+       RT

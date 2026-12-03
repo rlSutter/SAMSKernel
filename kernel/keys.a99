@@ -428,7 +428,9 @@ KPFR   .enter
        .ifdef WITHMOTION
        SETO @SPMSKP            (a VRAM stream may be open: sprites wait)
        .endif
+       SETO @FRMSTR            (the hook: a VRAM transfer is open)
        BL   @KFRAME            and step the song, and the hook
+       CLR  @FRMSTR
        .ifdef WITHMOTION
        CLR  @SPMSKP
        .endif

@@ -1,0 +1,287 @@
+*======================================================================
+* sermouse.a99 - a serial mouse (the Microsoft protocol) on a TI RS232
+* card or a nanoPEB: an optional include (COPY "sermouse.a99" into a
+* module that wants a pointer).  About 540 bytes; uses no kernel routine.
+*
+* SMINIT finds the mouse and describes it; SMPOLL takes what it has sent
+* and moves a pointer, clamped; SMWAIT goes on taking it until the frame
+* ends; SMOFF switches its power off.
+*
+* WHAT IS VERIFIED.  Nothing here has run on a card with a mouse.  It is
+* F18PAINT's serial mouse code (F18PAINT 2.2, mouse.a99), made a library,
+* and tested against F18PAINT's model of a TMS9902 with a mouse on it
+* (tools/sermodel.py): a model of the description, not of the chip.  The
+* chip's set-up is the one Stuart Conner's driver uses, tested by him with
+* two Microsoft mice on a nanoPEB:
+*   SBO 31          reset (and /RTS inactive: the mouse has no power)
+*   LDCR >82, 8     the control register: 7 data bits, 1 stop bit, no
+*                   parity, the clock divided by 3
+*   SBZ 13          the interval register skipped
+*   LDCR >1A0, 12   both rate registers: 1200 baud
+*   SBO 16          /RTS active: the mouse has power, and sends 'M'
+* A byte: TB 21 (one has come), STCR 8, SBZ 18 (the next may come); TB 11
+* says one was lost before it, and the packet it was in is dropped.  A
+* packet is three bytes: the first has bit 6 set (1, L, R, Y7, Y6, X7, X6),
+* the second X5-X0, the third Y5-Y0; x and y are signed, plus is right
+* and down.  The RS232 card's ROM is on only while the chip is used.
+*
+* ONE BYTE AT A TIME.  The 9902 holds one byte, and at 1200 baud one comes
+* every 7.5 ms, two or three a frame: a byte that comes while the last is
+* still there is lost, with its packet.  So take them more often than once
+* a frame: SMPOLL when the program wants the pointer, and SMWAIT, which
+* goes on taking them until the frame ends, just before VSYNC.  While the
+* program is busy for longer than that (a long fill, a disk access) the
+* mouse's movement then is lost, not delayed.
+*
+* THE PORTS.  1 and 2 are the TI RS232 card at CRU >1300 (its 9902s at
+* >1340 and >1380), 3 and 4 a second card at >1500 (>1540, >1580).  A
+* nanoPEB's serial port answers as port 1.  A TI card's port may need an
+* adapter, as the mouse takes its power from /RTS.
+*
+* THE DESCRIPTOR.  30 bytes of your RAM (APPRAM):
+*   +0  the card's CRU base          +14  the packet so far: 0 none, 1 or 2
+*   +2  the 9902's CRU base (0: no        bytes of it
+*       mouse)                       +16  0: movements as sent; not 0: at
+*   +4  x, 0 to xmax                      half speed, the half left over
+*   +6  y, 0 to ymax                      kept (F18PAINT's choice)
+*   +8  xmax                         +18  the packet's first byte, +20 its
+*   +10 ymax                              second (high bytes)
+*   +12 the buttons now (1 left,     +22  x's half step left over, +24 y's
+*       2 right, ORed)               +26  the buttons SMPOLL last reported
+*                                    +28  SMWAIT's count
+* A program may write +4 and +6 to put the pointer somewhere (keep them
+* from 0 to xmax and 0 to ymax), and +16 to choose the speed.
+*======================================================================
+
+* SMINIT - find a serial mouse and describe it.  R0 = the descriptor (30
+* bytes), R1 = xmax, R2 = ymax (each at most 16,383), R3 = the starting x
+* (0 to xmax), R4 = the starting y, R5 = the port: 1 to 4, or 0 for the
+* first card's port 1, then its port 2.  Each port tried is reset with the
+* mouse's power off for about a tenth of a second (a counted loop, not
+* timed), powered and listened to for its 'M' for about a quarter of a
+* second.  R0 = 0 found (the mouse powered and sending, +2 its 9902); 1 no
+* card at that base (no >AA header); 2 no mouse answered (its power off
+* again, +2 = 0); 3 an argument out of range (nothing is touched).  The
+* card's ROM is off after.  Uses R0-R9, R12.
+SMINIT MOV  R0,R6
+       LI   R0,3
+       CI   R1,>3FFF
+       JH   SMIRET
+       CI   R2,>3FFF
+       JH   SMIRET
+       C    R3,R1
+       JH   SMIRET
+       C    R4,R2
+       JH   SMIRET
+       CI   R5,4
+       JH   SMIRET
+       MOV  R3,@4(R6)          x, y, the limits
+       MOV  R4,@6(R6)
+       MOV  R1,@8(R6)
+       MOV  R2,@10(R6)
+       MOV  R6,R7              +12 to +29 clear
+       AI   R7,12
+       LI   R8,9
+SMI0   CLR  *R7+
+       DEC  R8
+       JNE  SMI0
+       CLR  @2(R6)
+       LI   R12,>1300          the card: >1300, or >1500 for ports 3, 4
+       CI   R5,2
+       JLE  SMI1
+       LI   R12,>1500
+SMI1   MOV  R12,*R6
+       SBO  0
+       CB   @>4000,@SMHAA      a card's ROM there?
+       SBZ  0
+       JEQ  SMI2
+       LI   R0,1
+       JMP  SMIRET
+SMI2   MOV  R12,R8             R8 the first 9902 to try, R9 the last
+       AI   R8,>40
+       MOV  R8,R9
+       AI   R9,>40
+       MOV  R5,R5
+       JEQ  SMI3               0: both
+       MOV  R5,R0
+       ANDI R0,1
+       JNE  SMI2A              1, 3: the first
+       MOV  R9,R8              2, 4: the second
+SMI2A  MOV  R8,R9
+SMI3   MOV  *R6,R12            the card on
+       SBO  0
+       MOV  R8,R12
+       SBO  31                 reset: /RTS inactive, no power
+       LI   R1,>8200           the control register
+       LDCR R1,8
+       SBZ  13                 no interval register
+       LI   R1,>01A0           both rates: 1200 baud
+       LDCR R1,12
+       LI   R2,>6000           about a tenth of a second, power off
+SMW0   DEC  R2
+       JNE  SMW0
+       SBO  16                 /RTS active: the power on
+       LI   R2,18000           listen for its 'M'
+SML    TB   21
+       JNE  SML2
+       CLR  R1
+       STCR R1,8
+       SBZ  18
+       ANDI R1,>7F00
+       CI   R1,>4D00           'M'
+       JEQ  SMFND
+SML2   DEC  R2
+       JNE  SML
+       SBZ  16                 none: its power off again
+       MOV  *R6,R12
+       SBZ  0
+       C    R8,R9
+       JEQ  SMNONE
+       AI   R8,>40             the next port
+       JMP  SMI3
+SMNONE LI   R0,2
+       JMP  SMIRET
+SMFND  MOV  R8,@2(R6)
+       MOV  *R6,R12
+       SBZ  0
+       CLR  R0
+SMIRET RT
+
+* SMPOLL - take every byte the mouse has sent and move the pointer by each
+* whole packet, clamped.  Never waits.  R0 = the descriptor.  R0 = 0 a
+* packet (or more) came; 1 none (or no mouse).  Either way R1 = x, R2 = y,
+* R3 = the buttons now (1 left, 2 right) and R4 = the buttons pressed
+* since the last SMPOLL (not held then, held now).  Uses R0-R9, R12.
+SMPOLL MOV  R11,R9
+       MOV  R0,R6
+       BL   @SMRD              R5 = the packets
+       MOV  R9,R11
+       MOV  @4(R6),R1
+       MOV  @6(R6),R2
+       MOV  @12(R6),R3
+       MOV  R3,R4
+       SZC  @26(R6),R4         what was not held at the last report
+       MOV  R3,@26(R6)
+       CLR  R0
+       MOV  R5,R5
+       JNE  SMP9
+       INC  R0
+SMP9   RT
+
+* SMWAIT - take the mouse's bytes until the frame ends: the VDP's
+* interrupt line low on the 9901's input 2, read without touching the VDP
+* (so VSYNC, called next, still sees the frame), or R1 looks (0 means
+* 65,536; about 300 is a frame's worth, and ends the wait on a machine
+* where the line never shows).  R0 = the descriptor.  The pointer and the
+* buttons are in the descriptor; the next SMPOLL reports any press.  Uses
+* R0-R9, R12.
+SMWAIT MOV  R11,R9
+       MOV  R0,R6
+       MOV  R1,@28(R6)
+SW1    BL   @SMRD
+       CLR  R12                the 9901
+       TB   2                  the VDP's interrupt line
+       JNE  SW9                (low: the frame has ended)
+       DEC  @28(R6)
+       JNE  SW1
+SW9    MOV  R9,R11
+       RT
+
+* SMOFF - the mouse's power off (/RTS inactive); SMINIT finds it again.
+* R0 = the descriptor.  Uses R0, R6, R12.
+SMOFF  MOV  R0,R6
+       MOV  @2(R6),R12
+       JEQ  SMO9
+       MOV  *R6,R12
+       SBO  0
+       MOV  @2(R6),R12
+       SBZ  16
+       MOV  *R6,R12
+       SBZ  0
+SMO9   RT
+
+* SMRD - every byte waiting, into the packet; each whole packet applied.
+* R6 = the descriptor.  R5 = the packets applied.  Uses R0-R5, R7, R8,
+* R12.
+SMRD   CLR  R5
+       MOV  @2(R6),R0
+       JNE  SR0
+       RT                      no mouse
+SR0    MOV  *R6,R12
+       SBO  0
+       MOV  R0,R12
+SR1    TB   21                 a byte?
+       JNE  SR9
+       CLR  R1
+       STCR R1,8
+       TB   11                 one lost before it: its packet too
+       JNE  SR1A
+       CLR  @14(R6)
+SR1A   SBZ  18
+       ANDI R1,>7F00
+       MOV  R1,R0
+       ANDI R0,>4000
+       JEQ  SR2
+       MOV  R1,@18(R6)         a first byte
+       LI   R0,1
+       MOV  R0,@14(R6)
+       JMP  SR1
+SR2    MOV  @14(R6),R0         a second or third
+       JEQ  SR1                (none expected: dropped)
+       DEC  R0
+       JNE  SR3
+       MOV  R1,@20(R6)
+       LI   R0,2
+       MOV  R0,@14(R6)
+       JMP  SR1
+SR3    CLR  @14(R6)            the third: the packet is whole
+       MOV  @18(R6),R2         x = X7 X6 (bits 1-0 of the first, to bits
+       ANDI R2,>0300           7-6) and X5-X0
+       SLA  R2,6
+       SOC  @20(R6),R2
+       SRA  R2,8               signed
+       MOV  @18(R6),R3         y = Y7 Y6 (bits 3-2, to 7-6) and Y5-Y0
+       ANDI R3,>0C00
+       SLA  R3,4
+       SOC  R1,R3
+       SRA  R3,8
+       MOV  @18(R6),R0         the buttons: L >20, R >10
+       CLR  R4
+       MOV  R0,R1
+       ANDI R1,>2000
+       JEQ  SR4
+       INC  R4                 1 left
+SR4    ANDI R0,>1000
+       JEQ  SR5
+       INCT R4                 2 right
+SR5    MOV  R4,@12(R6)
+       INC  R5
+       MOV  R6,R7              x, then y
+       AI   R7,4
+       MOV  R2,R0
+       LI   R1,2
+SRX    MOV  @16(R6),R8
+       JEQ  SRX2               as sent
+       A    @18(R7),R0         half speed: with the half left over
+       MOV  R0,R8
+       SRA  R0,1
+       S    R0,R8
+       S    R0,R8
+       MOV  R8,@18(R7)         what is left: 0 or 1
+SRX2   A    *R7,R0
+       JGT  SRX3
+       CLR  R0                 not below 0
+SRX3   C    R0,@4(R7)
+       JLE  SRX4
+       MOV  @4(R7),R0          not above the limit
+SRX4   MOV  R0,*R7+
+       MOV  R3,R0
+       DEC  R1
+       JNE  SRX
+       JMP  SR1
+SR9    MOV  *R6,R12            the card off
+       SBZ  0
+       RT
+
+SMHAA  BYTE >AA
+       EVEN

@@ -1,0 +1,177 @@
+*======================================================================
+* v9938.a99 - the Yamaha V9938 (kernels built with app.json "video":
+* "v9938": the assembler's -D V9938): detection, the palette, 17-bit
+* VRAM addresses, the command engine, and the chip put back for the
+* console at the end.  The loader copies the detection; the kernel the
+* rest.  docs/V9938.md is the guide.
+*======================================================================
+* THE V9938 is the MSX2's video chip, found on the TI in the Mechatronic
+* 80-column card, the EVPC card and the Geneve.  It runs the 9918A's modes
+* as they are, and adds its own: Text 2 (80 columns), Graphic 4 to 7
+* (bitmaps of 256 x 212 in 16 colours to 256 x 212 in 256), 128K of VRAM, a
+* palette of 16 entries chosen from 512 colours, sprite mode 2 (a colour for
+* every line of a sprite, 8 on a line) and a command engine that copies and
+* fills rectangles of VRAM by itself.  It has four ports where the 9918A has
+* two; the TI cards wire the extra two at >8C04 (port #2, the palette) and
+* >8C06 (port #3, a register written indirectly: R#17 says which), with the
+* CPU's address lines >0002 and >0004 as the chip's MODE0 and MODE1.
+*
+* Rules the V9938 kernel keeps, and an application must keep with it:
+*   - R#14 holds the top three bits of a VRAM address.  The 9918A routines
+*     (VWAD VRAD VMBW VMBR VFILL VSBW VSBR) set it to 0 first, so every
+*     14-bit address means the first 16K, where the disk controllers keep
+*     their buffers.  V99WAD and V99RAD set it for a 17-bit address and leave
+*     it so.
+*   - R#15 stays 0 (status register 0) except inside V99WT and V99DET, with
+*     interrupts masked: the console's interrupt routine reads the status to
+*     clear the frame flag, and reads another register otherwise.
+*   - R#9's bit 1 is 50 Hz (PAL): the kernel writes R#9 from V99R9, which the
+*     build sets from app.json "v9938_pal".
+* Registers R#24-R#31 do not exist on the V9938 and R#32-R#46 are the
+* command engine's: an F18A program's VREG calls must not reach the chip.
+* (VDPPAL and VDPIND, ports #2 and #3, are in kdefs.a99)
+
+
+* V99PAL - palette entries: R0 = the first (0-15), R1 = a table of words
+* >0RGB (the F18A's form, 4 bits a component), R2 = how many.  Each
+* component keeps its top 3 bits (the V9938's are 3).  Entries past 15 are
+* not written.  Uses R0-R4.  (In a V9938 kernel F18PAL is this routine.)
+F18PAL
+V99PAL .enter
+       CI   R0,16
+       JHE  VPL9
+       MOV  R0,R3
+       ORI  R0,>9000           R#16 = the first entry
+       BL   @VDPWR
+VPL1   MOV  *R1+,R4            >0RGB
+       MOV  R4,R0              R: bits 11-9 -> 6-4
+       ANDI R0,>0E00
+       SRL  R0,5
+       MOV  R4,R11             (R11 is saved by .enter)
+       ANDI R11,>000E          B: bits 3-1 -> 2-0
+       SRL  R11,1
+       SOC  R11,R0
+       SWPB R0
+       MOVB R0,@VDPPAL         0RRR0BBB
+       MOV  R4,R0              G: bits 7-5 -> 2-0
+       ANDI R0,>00E0
+       SRL  R0,5
+       SWPB R0
+       MOVB R0,@VDPPAL         00000GGG
+       INC  R3                 the next entry: past 15, stop
+       CI   R3,16
+       JHE  VPL9
+       DEC  R2
+       JNE  VPL1
+VPL9   .leave
+       RT
+
+* V99WAD - set a 17-bit VRAM write address: R1 = bit 16 (0 or 1), R0 = bits
+* 15-0.  R#14 is left holding bits 16-14 (the 14-bit routines put it back
+* to 0).  Uses R0-R2.  A leaf.
+V99WAD SLA  R1,2               A16 into R#14's bit 2
+       MOV  R0,R2
+       SRL  R2,14              A15-A14
+       SOC  R2,R1
+       SWPB R1
+       MOVB R1,@VDPWA          R#14 = A16-A14
+       LI   R1,>8E00
+       MOVB R1,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA          A7-A0
+       SWPB R0
+       ANDI R0,>3FFF
+       ORI  R0,>4000           a write
+       MOVB R0,@VDPWA          A13-A8
+       RT
+* V99RAD - the same for reading.  Uses R0-R2.  A leaf.
+V99RAD SLA  R1,2
+       MOV  R0,R2
+       SRL  R2,14
+       SOC  R2,R1
+       SWPB R1
+       MOVB R1,@VDPWA
+       LI   R1,>8E00
+       MOVB R1,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       SWPB R0
+       ANDI R0,>3FFF
+       MOVB R0,@VDPWA
+       RT
+
+* V99WT - wait until the command engine is idle (S#2's CE bit clear).  Call
+* with interrupts masked (the kernel always is).  Uses R0.
+V99WT  LI   R0,>028F           R#15 = 2: status register 2
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+V99W1  MOVB @VDPSTA,R0
+       SRL  R0,9               CE (bit 0) into the carry
+       JOC  V99W1
+       LI   R0,>008F           R#15 = 0
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       RT
+
+* V99CMD - run a command: R1 = 15 bytes for R#32-R#46 (SX SY DX DY NX NY as
+* low byte then high byte, then CLR, ARG and CMD; docs/V9938.md has the
+* table).  Waits for the engine to finish the last command, then writes the
+* fifteen registers through port #3 (R#17 = 32, counting up); the write of
+* R#46 starts the command.  It returns at once: V99WT waits for the end.
+* For LMMC and HMMC (the CPU sends the data) the first byte is CLR, and
+* V99SND then sends the others.  Uses R0-R2.
+V99CMD MOV  R11,R2
+       BL   @V99WT
+       LI   R0,>2091           R#17 = 32, auto-increment
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       MOV  R2,R11
+       LI   R2,15
+V99C1  MOVB *R1+,@VDPIND
+       DEC  R2
+       JNE  V99C1
+       RT
+
+* V99SND - the bytes after the first of an LMMC or HMMC: R1 = the bytes, R2
+* = how many.  R#17 = 44 without counting: every byte goes to CLR, which
+* the engine takes as the next dot or byte.  (The engine takes a byte
+* faster than the 9900 can send one: TR is not polled.)  Uses R0-R2.
+V99SND MOV  R2,R2
+       JEQ  V99S9
+       LI   R0,>AC91           R#17 = >80 + 44
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+V99S1  MOVB *R1+,@VDPIND
+       DEC  R2
+       JNE  V99S1
+V99S9  RT
+
+* V99OFF - the V9938 as the console expects it after a reset (which writes
+* only R#0-R#7): no command running, R#8 64K chips with sprites on and colour
+* 0 clear, R#9 192 lines (the 50 Hz bit from V99R9), no scroll or adjust, R#14
+* and R#15 0, and the sixteen standard colours.  Uses R0-R4.
+V99OFF .enter
+       BL   @V99WT
+       LI   R2,V99REG
+VOF1   MOV  *R2+,R0
+       JEQ  VOF2
+       BL   @VDPWR
+       JMP  VOF1
+VOF2   MOV  @V99R9,R0
+       ORI  R0,>8900
+       BL   @VDPWR
+       CLR  R0
+       LI   R1,STDPAL
+       LI   R2,16
+       BL   @V99PAL
+       .leave
+       RT
+* R#8, R#10, R#11, R#14-R#19, R#23 as at power-up
+V99REG DATA >8808,>8A00,>8B00,>8E00,>8F00,>9000,>9100,>9200,>9300,>9700,0
+* the 9918A's colours, as the F18A's power-up palette has them
+STDPAL DATA >0000,>0000,>02C3,>05D6,>054F,>076F,>0D54,>04EF
+       DATA >0F54,>0F76,>0DC3,>0ED6,>02B2,>0C5C,>0CCC,>0FFF

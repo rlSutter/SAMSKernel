@@ -1,0 +1,95 @@
+*======================================================================
+* main.a99 - the V9938 kernel's test (tests/test_kernel.py, group v9938):
+* Graphic 4, the palette, the command engine and a sprite; G back to
+* Text 80 with a line of text, 4 back to Graphic 4.
+*======================================================================
+       COPY "kernel.equ"
+       COPY "macros.a99"
+
+       AORG >C000
+       DATA INIT,TICK,REDRAW,0
+
+INIT   .enter
+       BL   @REDRAW
+       .leave
+       RT
+
+REDRAW .enter
+       LI   R0,VMG4
+       LI   R1,VOSPR+VOS16
+       BL   @VMODE
+       LI   R0,1                      entries 1-3
+       LI   R1,PAL
+       LI   R2,3
+       BL   @V99PAL
+       LI   R1,FILL                   HMMV: (8,264) 64 x 16, colour 1 1
+       BL   @V99CMD
+       LI   R1,BLK                    HMMC: (100,300) 4 x 2: 4 bytes
+       BL   @V99CMD
+       LI   R1,BLKD
+       LI   R2,3
+       BL   @V99SND
+       LI   R1,LINE                   LMMV, OR: (0,400) 16 x 1, colour 2
+       BL   @V99CMD
+       LI   R1,COPY                   HMMM: (8,264) 16 x 4 -> (200,350)
+       BL   @V99CMD
+       BL   @V99WT
+       LI   R0,G4SPT                  a sprite: pattern 0 solid
+       CLR  R1
+       BL   @V99WAD
+       LI   R2,32
+       SETO R1
+RD1    MOVB R1,@VDPWD
+       DEC  R2
+       JNE  RD1
+       LI   R0,G4SCT                  its colours: 3 on every line
+       CLR  R1
+       BL   @V99WAD
+       LI   R2,16
+       LI   R1,>0300
+RD2    MOVB R1,@VDPWD
+       DEC  R2
+       JNE  RD2
+       LI   R0,G4SAT                  at (40, 50+1), then the end
+       CLR  R1
+       BL   @V99WAD
+       LI   R1,SAT1
+       LI   R2,5
+RD3    MOVB *R1+,@VDPWD
+       DEC  R2
+       JNE  RD3
+       .leave
+       RT
+
+TICK   .enter
+       CI   R0,>4700                  G: Text 80
+       JNE  TK1
+       LI   R0,VMT80
+       LI   R1,VO30
+       BL   @VMODE
+       LI   R0,COLS+3
+       LI   R1,MSG
+       LI   R2,(RTEXT*16+RBG)*256
+       BL   @PUTS
+       JMP  TK9
+TK1    CI   R0,>3400                  4: Graphic 4 again
+       JNE  TK2
+       BL   @REDRAW
+       JMP  TK9
+TK2    CI   R0,>5100                  Q: quit
+       JNE  TK9
+       SETO @QUITF
+TK9    .leave
+       RT
+
+PAL    DATA >0F00,>00F0,>000F         red, green, blue
+*         SX    SY    DX    DY    NX    NY   CLR ARG CMD
+FILL   BYTE 0,0, 0,0, 8,0, 8,1, 64,0, 16,0, >11,0,>C0
+BLK    BYTE 0,0, 0,0, 100,0, 44,1, 4,0, 2,0, >12,0,>F0
+BLKD   BYTE >34,>56,>78
+LINE   BYTE 0,0, 0,0, 0,0, >90,1, 16,0, 1,0, 2,0,>82
+COPY   BYTE 8,0, 8,1, 200,0, >5E,1, 16,0, 4,0, 0,0,>D0
+SAT1   BYTE 50,40,0,0,216
+MSG    STRI 'TEXT 2 ON A V9938'
+       EVEN
+       END

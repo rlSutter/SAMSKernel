@@ -1,0 +1,218 @@
+*======================================================================
+* tipimsg.a99 - messages to and from the TIPI's Raspberry Pi, with a time
+* limit and a length limit (an optional include: COPY "tipimsg.a99" into
+* a module, after kernel.equ; lib/tipimouse.a99 needs it too).  About 380
+* bytes; uses one word of the kernel's stack (R10) in TPRECV.
+*
+* TPFIND finds the card; TPSEND sends a message; TPRECV receives one.
+*
+* WHY.  The TIPI's ROM has its own routines for this (the words at >4010
+* and >4012 point at recvmsg and sendmsg), but they wait for the Pi as long
+* as it takes, so a TI whose Pi is still booting, or whose TIPI service has
+* stopped, hangs; and recvmsg writes every byte the Pi sends, whatever the
+* buffer's size.  These routines do the same exchange with a limit on each
+* wait and on what is kept.
+*
+* WHAT IS VERIFIED.  Nothing here has run on a TIPI.  The exchange is the
+* one in the TIPI's DSR source (jedimatt42/tipi, hardware/dsr/tipi-io.a99,
+* released under the Unlicense), tested against a model of the card's
+* ports and the Pi's side of it (tools/tipiports.py): a model of that
+* reading, not of the card.  What is read there:
+*   - four byte ports in the card's ROM window, there while its ROM is on
+*     (SBO 0): >5FFF the TI's data out, >5FFD the TI's control out, >5FFB
+*     the Pi's data in, >5FF9 the Pi's control in;
+*   - each step: the TI writes a control value to >5FFD and waits until
+*     the Pi echoes it at >5FF9;
+*   - a message always starts with a reset: >F1, echoed;
+*   - sending: the control values alternate >02, >03, >02 ... (bit >01
+*     flips each byte, so the Pi sees each byte as new); before each, the
+*     TI puts the byte at >5FFF: the length's high byte, its low byte, then
+*     the bytes;
+*   - receiving: the values alternate >06, >07, ...; after each echo the
+*     TI reads the byte at >5FFB: the length's high byte, its low byte,
+*     then the bytes.
+* Waiting too long leaves the exchange part way; the next message starts
+* with a reset, which puts both ends in step again.
+*
+* THE BUILD OF THE CARD'S ROM.  The DSR source can be built with its ports
+* at >AFF9-AFFF and its waits left out (its "emulation" switch), for an
+* emulator.  TPFIND says which kind of ROM it found by looking at the start
+* of the ROM's own recvmsg: the hardware build's code (LI R2,>F100 / MOVB
+* R2,@>5FFD / CB @>5FF9,R2 / JNE) or anything else.  On anything else,
+* use the ROM's routines (lib/tipimouse.a99 does), not these.
+*
+* Interrupts must be masked (LIMI 0), as everywhere in the kernel; the
+* SAMS's registers must be off (the kernel leaves them so between its own
+* calls).  Every card is left off.
+*======================================================================
+
+TPTDO  EQU  >5FFF                the TI's data out
+TPTCO  EQU  >5FFD                the TI's control out
+TPRDI  EQU  >5FFB                the Pi's data in
+TPRCI  EQU  >5FF9                the Pi's control in
+
+* TPFIND - find a TIPI.  R0 = the CRU base to look from (>1000 to >1F00;
+* 0 means >1000).  Looks in each card slot from there (not >1E00, the
+* SAMS's) for a ROM with a valid header whose first device is named TIPI.
+* R0 = its CRU base, or 0 if none.  R1 = 0 its recvmsg (the word at
+* >4010) is the hardware build's code, so TPSEND and TPRECV may be used;
+* 1 it is not (an emulator's build, an older or other ROM, or no valid
+* word there): use the ROM's own routines.  The card is left off.  Uses
+* R0-R3, R12.
+TPFIND MOV  R0,R12
+       JNE  TPF1
+       LI   R12,>1000
+TPF1   CI   R12,>1E00          the SAMS's: leave it be
+       JEQ  TPF8
+       SBO  0                  this card's ROM on
+       CB   @>4000,@TPHAA      a valid header?
+       JNE  TPF7
+       MOV  @>4008,R2          its first device
+       CI   R2,>4000           (a list inside the window)
+       JL   TPF7
+       CI   R2,>5FF0
+       JH   TPF7
+       C    @4(R2),@TPTPI      named TIPI?
+       JNE  TPF7
+       C    @6(R2),@TPTPI+2
+       JNE  TPF7
+       CB   @8(R2),@TPTPI+4
+       JEQ  TPFF
+TPF7   SBZ  0
+TPF8   AI   R12,>0100
+       CI   R12,>2000
+       JL   TPF1
+       CLR  R0                 none
+       RT
+TPFF   LI   R1,1               until shown otherwise: not ours to drive
+       MOV  @>4010,R2          recvmsg
+       MOV  R2,R0
+       ANDI R0,1
+       JNE  TPF9               odd
+       CI   R2,>4020
+       JL   TPF9
+       CI   R2,>5FE0           (its seven words in the ROM)
+       JH   TPF9
+       LI   R3,TPSIG            its first seven words, as in the source
+       LI   R0,7
+TPF2   C    *R2+,*R3+
+       JNE  TPF9
+       DEC  R0
+       JNE  TPF2
+       CLR  R1                 the hardware build's code
+TPF9   SBZ  0
+       MOV  R12,R0
+       RT
+
+* TPSEND - send a message to the Pi.  R0 = the card's CRU base (TPFIND),
+* R1 = the bytes, R2 = how many (0 to 32,767; 0 sends just the length),
+* R3 = how many times to look for the Pi's answer at each step before
+* giving up (0: as long as it takes, as the ROM's routine does).  R0 = 0
+* sent; 1 the Pi did not answer in time (the message is cut short).  R3 is
+* kept.  Uses R0-R2, R7-R9, R12.
+TPSEND MOV  R11,R9
+       MOV  R0,R12
+       SBO  0                  the card's ROM, and its ports, on
+       LI   R7,>F100           reset
+       BL   @TPX
+       JNE  TPSTO
+       LI   R7,>0200           write a byte
+       MOVB R2,@TPTDO          the length, high byte
+       BL   @TPX
+       JNE  TPSTO
+       SWPB R2
+       MOVB R2,@TPTDO          low byte
+       SWPB R2
+       BL   @TPX
+       JNE  TPSTO
+       MOV  R2,R0
+       JEQ  TPSOK
+TPS1   MOVB *R1+,@TPTDO        a byte
+       BL   @TPX
+       JNE  TPSTO
+       DEC  R0
+       JNE  TPS1
+TPSOK  CLR  R0
+       JMP  TPSE
+TPSTO  LI   R0,1               no answer
+TPSE   SBZ  0
+       B    *R9
+
+* TPRECV - receive a message from the Pi.  R0 = the card's CRU base, R1 =
+* the buffer, R2 = the most bytes to keep there (0 to 32,767), R3 = the
+* looks at each step (0: as long as it takes).  R0 = 0 received; 1 the Pi
+* did not answer in time; 2 the message was longer than R2: its first R2
+* bytes are kept and the rest read and dropped (so the exchange ends in
+* step).  R1 = the bytes kept.  Nothing is written past R2 bytes.  R3 is
+* kept.  Uses R0-R2, R7-R9, R12, and a word of the stack (R10).
+TPRECV MOV  R11,R9
+       DECT R10
+       MOV  R2,*R10            the most to keep
+       MOV  R0,R12
+       SBO  0
+       LI   R7,>F100           reset
+       BL   @TPX
+       JNE  TPRTO
+       LI   R7,>0600           read a byte
+       BL   @TPX
+       JNE  TPRTO
+       MOVB @TPRDI,R0          the length, high byte
+       SWPB R0
+       BL   @TPX
+       JNE  TPRTO
+       MOVB @TPRDI,R0          low byte
+       SWPB R0
+       MOV  R0,R0
+       JEQ  TPROK
+TPR1   BL   @TPX
+       JNE  TPRTO
+       MOV  R2,R2
+       JGT  TPR2               room left
+       MOVB @TPRDI,R8          no room: read and dropped
+       LI   R2,>8000           (and marked)
+       JMP  TPR3
+TPR2   MOVB @TPRDI,*R1+
+       DEC  R2
+TPR3   DEC  R0
+       JNE  TPR1
+TPROK  CLR  R0
+       JMP  TPRE
+TPRTO  LI   R0,1               no answer
+TPRE   MOV  *R10+,R1           the most, popped
+       MOV  R2,R2
+       JLT  TPR5               bytes were dropped: all kept
+       S    R2,R1              the bytes kept
+       JMP  TPR6
+TPR5   MOV  R0,R0
+       JNE  TPR6               (no answer says more)
+       LI   R0,2
+TPR6   SBZ  0
+       B    *R9
+
+* TPX - one step: control value R7 out, then wait for the Pi to echo it,
+* looking at most R3 times (0: no limit).  EQ: echoed, and R7 is the next
+* value (bit >01 of its high byte flipped).  NE: no echo in time.  Uses R7,
+* R8.
+TPX    MOVB R7,@TPTCO
+       MOV  R3,R8
+       JEQ  TPX3
+TPX1   CB   @TPRCI,R7
+       JEQ  TPX2
+       DEC  R8
+       JNE  TPX1
+       CI   R8,1               NE: not in time
+       RT
+TPX3   CB   @TPRCI,R7
+       JNE  TPX3
+TPX2   XOR  @TPBIT,R7
+       C    R7,R7              EQ
+       RT
+
+TPBIT  DATA >0100
+* the start of the hardware build's recvmsg: LI R2,>F100 / MOVB R2,@>5FFD
+* / CB @>5FF9,R2 / JNE -2
+TPSIG  DATA >0202,>F100,>D802,>5FFD,>90A0,>5FF9,>16FD
+TPHAA  BYTE >AA
+       EVEN
+* a device list entry's name: its length byte, then TIPI
+TPTPI  DATA >0454,>4950,>4900

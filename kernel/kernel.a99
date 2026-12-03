@@ -62,6 +62,10 @@ KST0   BL   @MAPD              (and so the record) until a module says
        CLR  @NEXTPG
        CLR  @GOARG
        CLR  @PREVPG
+       .ifdef V9938
+       LI   R0,V99NT           R#9's 50 Hz bit (app.json "v9938_pal")
+       MOV  R0,@V99R9
+       .endif
        BL   @T80INI            Text 80, the font, colour scheme 0, display on
        .ifdef ARCODE
 * the application's code for its own RAM (app.json "appram_code"): from its page
@@ -133,7 +137,11 @@ KX2    C    *R1+,@KXFF         all up (>FF)?
 KX3    DEC  R8                 a frame less
        JNE  KX1                a second not yet up?
 KX4    LIMI 0
+       .ifdef V9938
+       BL   @V99OFF            the V9938 as the console expects it
+       .else
        BL   @F18OFF            the F18A as at power-up
+       .endif
        LI   R12,AMSCRU         the memory card as at power-up: mapping off
        SBZ  1
        SBZ  0
@@ -144,11 +152,19 @@ KX4    LIMI 0
 KXFF   DATA >FFFF
 
        COPY "vdp.a99"
+       .ifdef V9938
+       COPY "v9938.a99"
+       .else
        COPY "f18a.a99"
+       .endif
        COPY "pager.a99"
        COPY "keys.a99"
        COPY "text.a99"
+       .ifdef V9938
+       COPY "video99.a99"
+       .else
        COPY "video.a99"
+       .endif
        COPY "modules.a99"
 * The parts an application may leave out (app.json "omit": the build defines
 * NOPOOL, NOFILES, NOMUSIC with the assembler's -D).  Nothing else in the

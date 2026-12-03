@@ -1,0 +1,13 @@
+*======================================================================
+* pp.a99 - a module for tests/test_kernel.py (group pio): only the
+* parallel port include, so that the test can call its routines.
+*======================================================================
+       COPY "kernel.equ"
+       COPY "macros.a99"
+
+       AORG >C000
+       DATA INIT,TICK,INIT,0
+INIT   RT
+TICK   RT
+
+       COPY "pio.a99"

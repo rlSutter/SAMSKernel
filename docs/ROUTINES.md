@@ -40,6 +40,14 @@ quit to the TI title by the console's own reset (BLWP @>0000), as FCTN-QUIT does
 
 write a VDP register. R0 = >RRDD  where RR = >80 | register number, DD = data
 
+### `VSHOW`
+
+turn the display on, as VMODE set it up (VR1 from VR1CPY, with the display bit).  For a program that set its mode with VODOFF, drew, and now shows the finished screen at once.  Uses R0.
+
+### `VHIDE`
+
+turn the display off (VR1 from VR1CPY, without the display bit); the screen keeps what it has, and VSHOW shows it again.  Uses R0.
+
 ### `VWAD`
 
 set VRAM write address.  R0 = address (>0000->3FFF)
@@ -84,7 +92,7 @@ load palette entries. R0 = first palette index (0-63), R1 = table of words >0RGB
 
 ### `F18OFF`
 
-put back every F18A register the kernel (VMODE, VREG) can change, as at power-up, before the console's reset (which sets only VR0-VR7): no 30 rows, no enhanced colour, no position attributes, no second tile layer, no bitmap layer, no scroll, the stop-sprite register at its default, status register 0, and the sixteen standard colours.  Lantern learned this the hard way: the TI title is wrong otherwise.
+put back every F18A register the kernel (VMODE, VREG) can change, as at power-up, before the console's reset (which sets only VR0-VR7): no 30 rows, no enhanced colour, no position attributes, no second tile layer, no bitmap layer, no scroll, the stop-sprite register at its default, status register 0, and the sixteen standard colours.  Lantern learned this the hard way: the TI title is wrong otherwise.  Last, the F18A is LOCKED again (one write to VR57 while it is unlocked locks it), as at power-up: the console's reset does not lock it, and a program after us that expects a 9918A (or unlocks without asking first) would otherwise find it unlocked (Glasswork's TI-99/4A edition had to lock it itself).  F18UNL asks before it unlocks, so the kernel's own programs are not affected.
 
 ## F18A detection (f18det.a99, loader only)
 
@@ -95,6 +103,42 @@ after F18UNL, select status register 1 and read the ID. Bits 7-5 = 111 identify 
 ### `F18RDV` *(internal)*
 
 the firmware version from status register 14 (e.g. >19 for 1.9) into F18VER as a word.  Only after F18UNL found an F18A.
+
+## The V9938 (v9938.a99, a kernel built with app.json "video": "v9938"; docs/V9938.md)
+
+### `V99PAL`
+
+palette entries: R0 = the first (0-15), R1 = a table of words >0RGB (the F18A's form, 4 bits a component), R2 = how many.  Each component keeps its top 3 bits (the V9938's are 3).  Entries past 15 are not written.  Uses R0-R4.  (In a V9938 kernel F18PAL is this routine.)
+
+### `V99WAD`
+
+set a 17-bit VRAM write address: R1 = bit 16 (0 or 1), R0 = bits 15-0.  R#14 is left holding bits 16-14 (the 14-bit routines put it back to 0).  Uses R0-R2.  A leaf.
+
+### `V99RAD`
+
+the same for reading.  Uses R0-R2.  A leaf.
+
+### `V99WT`
+
+wait until the command engine is idle (S#2's CE bit clear).  Call with interrupts masked (the kernel always is).  Uses R0.
+
+### `V99CMD`
+
+run a command: R1 = 15 bytes for R#32-R#46 (SX SY DX DY NX NY as low byte then high byte, then CLR, ARG and CMD; docs/V9938.md has the table).  Waits for the engine to finish the last command, then writes the fifteen registers through port #3 (R#17 = 32, counting up); the write of R#46 starts the command.  It returns at once: V99WT waits for the end. For LMMC and HMMC (the CPU sends the data) the first byte is CLR, and V99SND then sends the others.  Uses R0-R2.
+
+### `V99SND`
+
+the bytes after the first of an LMMC or HMMC: R1 = the bytes, R2 = how many.  R#17 = 44 without counting: every byte goes to CLR, which the engine takes as the next dot or byte.  (The engine takes a byte faster than the 9900 can send one: TR is not polled.)  Uses R0-R2.
+
+### `V99OFF`
+
+the V9938 as the console expects it after a reset (which writes only R#0-R#7): no command running, R#8 64K chips with sprites on and colour 0 clear, R#9 192 lines (the 50 Hz bit from V99R9), no scroll or adjust, R#14 and R#15 0, and the sixteen standard colours.  Uses R0-R4.
+
+## V9938 detection (v99det.a99, loader only, a V9938 kernel)
+
+### `V99DET` *(internal)*
+
+is the video chip a V9938 (or a V9958)?  The test is the chip's 128K: with R#14 = 1 a byte is written at VRAM >4000, with R#14 = 0 another at >0000, and with R#14 = 1 >4000 read back.  A V9938 keeps both; a 9918A (or an F18A, locked or not) has no R#14 (the write lands on R#6, the sprite patterns' table) and both bytes go to >0000.  R#8 = >08 first: 64K x 4 chips (on a 9918A that write lands on R#0, harmlessly). Returns R0 = 1 for a V9938, else 0, kept in V99FLG; R#14 is left 0. Destroys VRAM >0000 (and >4000).  Uses R0, R1.
 
 ## Memory card detection (amsinit.a99, loader only)
 
@@ -172,7 +216,7 @@ write F18A register R0 (0-63) with the byte in the high half of R1. The F18A mus
 
 ### `VMODE`
 
-set the display mode.  R0 = the base mode (VMT80 text 80, VMT40 text 40, VMGM1 graphics I, VMGM2 graphics II, VMMC multicolor), R1 = the options added together (VO30 30 rows, VOPOS an attribute per position, VOTE1-3 tile enhanced colour, VOSE1-3 sprite enhanced colour, VOSPR sprites on, VOS16 16 x 16 sprites, VOSMG magnified).  Sets every register the modes use (tile layer 2, the bitmap layer, scrolling and palette selects off), the VRAM tables to a blank screen in the colours of the current scheme, the glyph set in the pattern table of the text-like modes, and the text routines' variables (TXCOLS TXROWS TXCELLS TXATTR NAMBAS).  The display is off while it works.  The VRAM map is in kdefs.a99.  Not every combination exists: enhanced colour tiles apply to Text 80, Text 40 and Graphics I; Graphics II and Multicolor ignore VOPOS and VOTE1-3, and Graphics II has no 30-row form.  Uses R0-R9, R12 and what PAGEB uses; slot B is left as it was.
+set the display mode.  R0 = the base mode (VMT80 text 80, VMT40 text 40, VMGM1 graphics I, VMGM2 graphics II, VMMC multicolor), R1 = the options added together (VO30 30 rows, VOPOS an attribute per position, VOTE1-3 tile enhanced colour, VOSE1-3 sprite enhanced colour, VOSPR sprites on, VOS16 16 x 16 sprites, VOSMG magnified, VODOFF the display left off until VSHOW).  Sets every register the modes use (tile layer 2, the bitmap layer, scrolling and palette selects off), the VRAM tables to a blank screen in the colours of the current scheme, the glyph set in the pattern table of the text-like modes, and the text routines' variables (TXCOLS TXROWS TXCELLS TXATTR NAMBAS).  The display is off while it works.  The VRAM map is in kdefs.a99.  Not every combination exists: enhanced colour tiles apply to Text 80, Text 40 and Graphics I; Graphics II and Multicolor ignore VOPOS and VOTE1-3, and Graphics II has no 30-row form.  Uses R0-R9, R12 and what PAGEB uses; slot B is left as it was.
 
 ### `VMTAB` *(internal)*
 
@@ -666,12 +710,82 @@ a block with its own codes: read them, build them, then ZICOD.
 
 the symbols of a block, with the codes built: literals are copied, a length and distance copy from the output, 256 ends the block.  R0 = 0, 3, 4 or 5 as INFLATE's status.
 
+## Optional include: messages to the TIPI's Pi (lib/tipimsg.a99; COPY it into your module; not tried on a TIPI)
+
+### `TPFIND`
+
+find a TIPI.  R0 = the CRU base to look from (>1000 to >1F00; 0 means >1000).  Looks in each card slot from there (not >1E00, the SAMS's) for a ROM with a valid header whose first device is named TIPI. R0 = its CRU base, or 0 if none.  R1 = 0 its recvmsg (the word at >4010) is the hardware build's code, so TPSEND and TPRECV may be used; 1 it is not (an emulator's build, an older or other ROM, or no valid word there): use the ROM's own routines.  The card is left off.  Uses R0-R3, R12.
+
+### `TPSEND`
+
+send a message to the Pi.  R0 = the card's CRU base (TPFIND), R1 = the bytes, R2 = how many (0 to 32,767; 0 sends just the length), R3 = how many times to look for the Pi's answer at each step before giving up (0: as long as it takes, as the ROM's routine does).  R0 = 0 sent; 1 the Pi did not answer in time (the message is cut short).  R3 is kept.  Uses R0-R2, R7-R9, R12.
+
+### `TPRECV`
+
+receive a message from the Pi.  R0 = the card's CRU base, R1 = the buffer, R2 = the most bytes to keep there (0 to 32,767), R3 = the looks at each step (0: as long as it takes).  R0 = 0 received; 1 the Pi did not answer in time; 2 the message was longer than R2: its first R2 bytes are kept and the rest read and dropped (so the exchange ends in step).  R1 = the bytes kept.  Nothing is written past R2 bytes.  R3 is kept.  Uses R0-R2, R7-R9, R12, and a word of the stack (R10).
+
+### `TPX` *(internal)*
+
+one step: control value R7 out, then wait for the Pi to echo it, looking at most R3 times (0: no limit).  EQ: echoed, and R7 is the next value (bit >01 of its high byte flipped).  NE: no echo in time.  Uses R7, R8.
+
 ## Optional include: the TIPI mouse (lib/tipimouse.a99; COPY it into your module; not tried on a TIPI)
 
 ### `TMINIT`
 
-find the TIPI and describe a mouse.  R0 = the descriptor (20 bytes of your RAM), R1 = xmax and R2 = ymax (0-32767: the pointer moves from 0 to these, inclusive), R3 = x and R4 = y to start at (0 to xmax, 0 to ymax).  R0 = 0 ready; 1 no TIPI card found; 2 a card named TIPI whose message routines are not where they should be (the words at >4010 and >4012 are not even addresses in >4020-5FFE); 3 a limit or start is out of range (nothing is touched).  No request is made.  Uses R0-R9, R12.
+find the TIPI and describe a mouse.  R0 = the descriptor (20 bytes of your RAM), R1 = xmax and R2 = ymax (0-32767: the pointer moves from 0 to these, inclusive), R3 = x and R4 = y to start at (0 to xmax, 0 to ymax).  R0 = 0 ready; 1 no TIPI card found; 2 a card named TIPI whose ROM is not the hardware build and whose message routines are not where they should be (the words at >4010 and >4012 are not even addresses in >4020-5FFE); 3 a limit or start is out of range (nothing is touched).  No request is made.  The scale (+16) is set to 0, the limit (+18) to 65,535. Uses R0-R9, R12.
 
 ### `TMPOLL`
 
-ask for the mouse and move the pointer.  R0 = the descriptor. R0 = 0 done; 1 the reply was not three bytes (nothing changes).  Either way R1 = x, R2 = y, R3 = the buttons now (1 left, 2 middle, 4 right) and R4 = the buttons pressed since the last poll (not held then, held now; 0 after a failed poll).  Slow: it asks the Pi.  Uses R0-R9, R12.
+ask for the mouse and move the pointer.  R0 = the descriptor. R0 = 0 done; 1 the reply was not three bytes; 2 the Pi did not answer in time (either way nothing changes).  Either way R1 = x, R2 = y, R3 = the buttons now (1 left, 2 right, 4 middle) and R4 = the buttons pressed since the last poll (not held then, held now; 0 after a failed poll).  Slow: it asks the Pi.  Uses R0-R9, R12.
+
+### `TMSETL`
+
+let the mouse settle after start-up.  The TIPI's first replies after a program loads can carry movement that the mouse did not make (Stuart Conner's notes; F18PAINT reads them away as this does).  Asks the card until a reply has no movement, then four times more, and drops every reply: the pointer does not move.  The buttons held in the last reply become the buttons held now (+10), so a button already down is not reported as a new press by the next TMPOLL.  R0 = the descriptor (after TMINIT), R1 = how many replies at most (0 means 65,536).  R0 = 0 settled; 1 a reply was not three bytes (it stops there); 2 the limit came first; 3 the Pi did not answer in time.  Each reply asks the Pi: call it once, at start-up.  Uses R0-R9, R12.
+
+### `TMXCH` *(internal)*
+
+one exchange with the card: the request byte (+12) sent, three bytes asked for into +13.  R6 = the descriptor.  R8 = the bytes received.  Uses R0, R2, R7, R8, R12.
+
+## Optional include: a serial mouse (lib/sermouse.a99; COPY it into your module; not tried on a card)
+
+### `SMINIT`
+
+find a serial mouse and describe it.  R0 = the descriptor (30 bytes), R1 = xmax, R2 = ymax (each at most 16,383), R3 = the starting x (0 to xmax), R4 = the starting y, R5 = the port: 1 to 4, or 0 for the first card's port 1, then its port 2.  Each port tried is reset with the mouse's power off for about a tenth of a second (a counted loop, not timed), powered and listened to for its 'M' for about a quarter of a second.  R0 = 0 found (the mouse powered and sending, +2 its 9902); 1 no card at that base (no >AA header); 2 no mouse answered (its power off again, +2 = 0); 3 an argument out of range (nothing is touched).  The card's ROM is off after.  Uses R0-R9, R12.
+
+### `SMPOLL`
+
+take every byte the mouse has sent and move the pointer by each whole packet, clamped.  Never waits.  R0 = the descriptor.  R0 = 0 a packet (or more) came; 1 none (or no mouse).  Either way R1 = x, R2 = y, R3 = the buttons now (1 left, 2 right) and R4 = the buttons pressed since the last SMPOLL (not held then, held now).  Uses R0-R9, R12.
+
+### `SMWAIT`
+
+take the mouse's bytes until the frame ends: the VDP's interrupt line low on the 9901's input 2, read without touching the VDP (so VSYNC, called next, still sees the frame), or R1 looks (0 means 65,536; about 300 is a frame's worth, and ends the wait on a machine where the line never shows).  R0 = the descriptor.  The pointer and the buttons are in the descriptor; the next SMPOLL reports any press.  Uses R0-R9, R12.
+
+### `SMOFF`
+
+the mouse's power off (/RTS inactive); SMINIT finds it again. R0 = the descriptor.  Uses R0, R6, R12.
+
+### `SMRD` *(internal)*
+
+every byte waiting, into the packet; each whole packet applied. R6 = the descriptor.  R5 = the packets applied.  Uses R0-R5, R7, R8, R12.
+
+## Optional include: the parallel port (lib/pio.a99; COPY it into your module; not tried on a card)
+
+### `PPINIT`
+
+describe a port and set it up.  R0 = the descriptor (8 bytes of your RAM), R1 = the CRU base, R2 = the data port's address, R3 = the polls, R4 = the flags.  Looks for the card (its ROM's first byte, >AA, at >4000), makes the port an output and the strobe high (idle).  R0 = 0 ready; 1 no card there; 3 an argument is out of range (R1 not even in >1000-1FFE, R2 not even in >5000-5FFE, R4 over 7: nothing is touched). Uses R0-R7, R12.
+
+### `PPOUT`
+
+send a byte.  R0 = the descriptor, R1 = the byte (in the high byte).  The TI DSR's handshake: makes the port an output, waits for the other end to be ready, writes the byte, sets the strobe low, waits for the acknowledgement, sets the strobe high (see the notes above; flag >0004 leaves out the wait for the acknowledgement).  R0 = 0 sent; 1 the other end was never ready (nothing was written or strobed); 2 no acknowledgement (the byte was presented and strobed, and the strobe is high again).  Uses R0-R7, R12.
+
+### `PPIN`
+
+read a byte.  R0 = the descriptor.  The TI DSR's handshake: makes the port an input, sets the strobe low (ready to receive), waits for the other end to put a byte there, reads it, sets the strobe high, and makes the port an output again (flag >0004: just the read).  R0 = 0 and R1 = the byte in the high byte (the low byte 0); or R0 = 1 and R1 = 0 if no byte came (the strobe is high again).  Uses R0-R7, R12.
+
+### `PPSTAT`
+
+read the status lines.  R0 = the descriptor.  R1 = the bits TB reads, one each: >0080 TB 2 (the handshake in; 1 = the other end is ready, as the TI DSR takes it), >0040 TB 3 (the spare input / ACK), and with the enhanced flag >0020 paper out (TB 8), >0010 select (TB 9), >0008 error (TB 11); the flag >0002 does not change them.  Uses R0-R6, R12.
+
+### `PPCTL`
+
+set the output lines.  R0 = the descriptor, R1 = the levels, one bit each: >0001 the strobe (bit 2; PPOUT and PPIN drive it themselves), >0010 the spare output (bit 3), and with the enhanced flag >0002 auto linefeed (bit 10), >0004 initialise (bit 12), >0008 select printer (bit 13).  A line whose bit is 1 is set high, 0 low.  Uses R0-R6, R12.

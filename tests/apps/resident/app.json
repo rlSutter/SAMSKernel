@@ -20,5 +20,5 @@
       "LINEIN"
     ]
   },
-  "pool_max_pages": 1024
+  "pool_max_pages": 512
 }
