@@ -378,6 +378,10 @@ Text 40 and Graphics I; in Graphics II, Multicolor and the sprite and layer work
 (priority, flips, transparency, palette select), not a pair of colour roles; and **Graphics II uses the VRAM the file service needs**, so do not read or write files while it shows.
 `examples/modes` has a screen for every mode and VIDEO-MODES.md explains each, with pictures.
 
+### Developing on a stock 9918A
+
+A program can be built for the plain TMS9918A (`"video": "tms9918a"`, usually as an edition of an F18A program), so that it runs on a console with no F18A, or on one with the F18A off. The graphics are much reduced: Text 40 (`COLS` 40, `ROWS` 24), Graphics I and II, Multicolor and sprites, in the chip's own 15 colors. Every call the F18A build makes still assembles and runs: `VMODE` gives the nearest mode it has (and tells you in R0 and R1), and the F18A-only calls (`F18PAL`, the registers above VR7) do nothing. To keep a layout correct on both, use `COLS`, `ROWS` and `TXCOLS` and not 80 and 30, and ask `ROLCLR` for the color of a role when you write a color table yourself. One cartridge can carry both builds: `skbuild.py APP --dual tms9918a`. `docs/TMS9918A.md` has the rules and what was and was not tested.
+
 ### Reading a line: `LINEIN`
 
 **[PC or TI]** A prompt (a command line, a file name, a search string) is one call to `LINEIN`, a line editor that
@@ -697,7 +701,7 @@ packed = c.compress(data) + c.flush()
 
 ### A mouse on the TIPI (`lib/tipimouse.a99`)
 
-**Not tried on a TIPI: it follows the TIPI's published description, its author's programs and a model of them.** `TMINIT` finds the card and describes a mouse (a 20-byte descriptor of your RAM, the pointer's limits and its starting place); `TMPOLL` asks the card once and moves the pointer, clamped, returning R1 = x, R2 = y, R3 = the buttons (**1 left, 2 right, 4 middle**, any of them together) and R4 = the buttons newly pressed since the last poll. About 430 bytes, an optional include (`COPY "tipimouse.a99"` in a module).
+**Not tried on a TIPI: it follows the TIPI's published description, its author's programs and a model of them.** `TMINIT` finds the card and describes a mouse (a 20-byte descriptor of your RAM, the pointer's limits and its starting place); `TMPOLL` asks the card once and moves the pointer, clamped, returning R1 = x, R2 = y, R3 = the buttons (**1 left, 2 right, 4 middle**, any of them together) and R4 = the buttons newly pressed since the last poll. About 590 bytes with `lib/tipimsg.a99`'s 650 not counted, an optional include (`COPY "tipimouse.a99"` in a module).
 
 ```
        LI   R0,MOUSE           20 bytes of APPRAM
@@ -711,31 +715,35 @@ packed = c.compress(data) + c.flush()
        BL   @TMPOLL            R0 = 0; 1 a bad reply, 2 the Pi did not answer; R1,R2 = x,y; R3 = buttons; R4 = new presses
 ```
 
-**On a TIPI with the hardware build of its ROM it cannot hang on a Pi that is not there, nor write past its descriptor** (since 1.45.0). On such a card of the TIPI's DSR, `TMINIT` has the mouse talk to the card itself through `lib/tipimsg.a99`, looking for the Pi's answer at most the number of times in the descriptor's word at +18 (65,535 after `TMINIT`, about a second; 0 waits as long as it takes), and keeping three bytes of the reply at most. On any other ROM (an emulator's build, an older one) it calls the ROM's own routines as before, which wait as long as the Pi takes and write all of a reply; the descriptor's byte at +1 says which (0 the ports, 1 the ROM's routines).
+**On a TIPI with the hardware build of its ROM it cannot hang on a Pi that is not there, nor write past its descriptor** (since 1.45.0). On such a card of the TIPI's DSR, `TMINIT` has the mouse talk to the card itself through `lib/tipimsg.a99`, looking for the Pi's answer at most the number of times in the descriptor's word at +18 (65,535 after `TMINIT`, about a second; 0 waits as long as it takes), and keeping three bytes of the reply at most. On any other ROM (an emulator's build, an older one) it calls the ROM's own routines as before, which wait as long as the Pi takes and write all of a reply; the descriptor's byte at +1 says which (0 the ports, 1 the ROM's routines, 2 a PicoPEB's buffer, since 1.46.0).
 
 Poll when you want the pointer, once a frame at most: each poll asks the Pi, which takes a good while. Interrupts stay masked, as everywhere in the kernel, and the SAMS's registers must not be switched on while the TIPI's ROM is (the kernel leaves them off between its own calls). The reply's movements are signed deltas (minus is left and up, plus is right and down), and its buttons byte is the first byte of a raw PS/2 packet, which has an always-set bit (value 8) and the movement signs above it, so `TMPOLL` masks it with 7 and a program tests each button with its own mask (the TIPI wiki's page lists 2 as the middle button and 4 as the right; its author's code has them the other way, as here). The TIPI author's own programs scale each movement by two thirds before moving a pointer, to slow it on a low resolution screen: write 1 to the descriptor's word at +16 (after `TMINIT`, which sets it to 0) and `TMPOLL` does the same, dropping the fraction toward zero. The three raw bytes of the last reply are at descriptor +13 to +15 for a program to decode itself. The TIPI's first replies after a program loads can carry movement the mouse did not make: `TMSETL` (R0 = the descriptor, R1 = the most replies to read, 0 meaning 65,536) reads and drops them until one has no movement, then four more, as F18PAINT does, and makes the buttons then held the buttons held now, so they do not count as new presses. Call it once, after `TMINIT`; R0 = 0 settled, 1 a reply that was not three bytes, 2 the limit came first. The header of the file lists exactly what was read from where, and what is a guess.
 
 ### Messages to the TIPI's Pi (`lib/tipimsg.a99`)
 
-**Not tried on a TIPI: it follows the TIPI's DSR source (`hardware/dsr/tipi-io.a99` in jedimatt42/tipi, released under the Unlicense) and a model of the card's ports (`tools/tipiports.py`).** The TIPI's Pi answers messages: the mouse, and the extensions the TIPI wiki lists (TCP, UDP, the clock and others). The card's ROM has routines for the exchange, but they wait as long as the Pi takes, so a TI whose Pi is still starting hangs, and the receiving one writes every byte the Pi sends, whatever the buffer holds. These do the same exchange with a limit on both. About 380 bytes, an optional include (`COPY "tipimsg.a99"`):
+**Not tried on a TIPI: it follows the TIPI's DSR source (`hardware/dsr/tipi-io.a99` in jedimatt42/tipi, released under the Unlicense) and a model of the card's ports (`tools/tipiports.py`).** The TIPI's Pi answers messages: the mouse, and the extensions the TIPI wiki lists (TCP, UDP, the clock and others). The card's ROM has routines for the exchange, but they wait as long as the Pi takes, so a TI whose Pi is still starting hangs, and the receiving one writes every byte the Pi sends, whatever the buffer holds. These do the same exchange with a limit on both. About 650 bytes, an optional include (`COPY "tipimsg.a99"`):
 
 ```
        CLR  R0                 look from >1000
-       BL   @TPFIND            R0 = the card's CRU base, or 0; R1 = 0 the hardware build's ROM
-       MOV  R0,@TIPI
+       BL   @TPFIND            R0 = the card's CRU base, or 0; R1 = 0 the hardware build's ROM,
+*                              2 the PicoPEB's, 1 another (use the ROM's own routines)
+       CI   R1,2
+       JNE  TP1
+       INCT R0                 a PicoPEB: the CRU base + 2
+TP1    MOV  R0,@TIPI
        ...
        MOV  @TIPI,R0
        LI   R1,REQ             the message
        LI   R2,1               its length
        LI   R3,20000           how many times to look for the Pi at each step (0: no limit)
-       BL   @TPSEND            R0 = 0 sent; 1 no answer
+       BL   @TPSEND            R0 = 0 sent; 1 no answer; 2 too long for a PicoPEB
        MOV  @TIPI,R0
        LI   R1,BUF
        LI   R2,64              the most bytes to keep
        BL   @TPRECV            R0 = 0; 1 no answer; 2 longer than 64 (the rest dropped); R1 = the bytes kept
 ```
 
-**Only on a card whose ROM is the hardware build** (`TPFIND` gives R1 = 0): the DSR source can also be built with its ports elsewhere and its waits left out, for an emulator, and there these routines would only time out; use the ROM's own routines there. A message that times out part way does no harm: every message starts with a reset, which puts the card and the Pi back in step. `TPRECV` uses a word of the kernel's stack; both keep R3-R6 and R10 up.
+**On a card whose ROM is the hardware build** (`TPFIND` gives R1 = 0), or **a PicoPEB** (R1 = 2, since 1.46.0; pass the CRU base + 2). The DSR source can also be built with its ports elsewhere and its waits left out, for an emulator, and there these routines would only time out; use the ROM's own routines there (R1 = 1). On a TIPI a message that times out part way does no harm: every message starts with a reset, which puts the card and the Pi back in step. The PicoPEB works differently (below, "The PicoPEB"): a message goes into a buffer in its card's RAM, the Pico answers into the same buffer, and `TPRECV` reads that answer, so each message has one answer and a message is 4,092 bytes at most. `TPRECV` uses a word of the kernel's stack on a TIPI; both keep R3-R6 and R10 up.
 
 ### A serial mouse (`lib/sermouse.a99`)
 
@@ -780,6 +788,29 @@ Poll when you want the pointer, once a frame at most: each poll asks the Pi, whi
 ```
 
 The handshake is the DSR's: TB 2 reading 1 means the other end is ready. A write waits for that, puts the byte on the port, sets bit 2 low, waits for TB 2 to read 0, and sets bit 2 high again. A read sets bit 2 low, waits for TB 2 to read 1, reads the byte and sets bit 2 high. Each routine switches the card's ROM on for its own duration and off at the end, so no card is left on. `PPSTAT` returns the status lines as bits (and with the enhanced flag paper out, select and error); `PPCTL` sets the strobe, the spare output and, with the enhanced flag, auto linefeed, initialise and select printer. If a card answers the other way round, flag `>0002` swaps the sense of TB 2; if it wants only a strobe pulse, flag `>0004`. The header of the file lists what was read from where and what is a guess; please report what a card does.
+
+### Bytes over the PicoPEB's serial port or WiFi (`lib/plaything.a99`)
+
+**Experimental, and not tried on a PicoPEB: it follows the HDX DSR's source (`hdx232-p01.a99`, F. G. Kaal; its ROM is the PicoPEB's `plaything.ROM`) and a model of that reading (`tools/plaything.py`).** The PicoPEB has no TMS9902, so it has no RS232 port for `lib/sermouse.a99` or a terminal program to drive. Its PlayThing card (CRU `>1D00`, `PLAYT=2` for the Pico's serial port with `MODE` and `BAUD` set, `PLAYT=3` for WiFi) passes bytes to and from the Pico one at a time, and these routines put a time limit on each. About 150 bytes, an optional include (`COPY "plaything.a99"`):
+
+```
+       CLR  R0                 the card at >1D00
+       BL   @PTFIND            R0 = the CRU base, or 0: no card
+       MOV  R0,@PLAYT
+       ...
+       MOV  @PLAYT,R0
+       LI   R1,MSG
+       LI   R2,12              bytes
+       LI   R3,20000           looks for each byte to be taken (0: no limit)
+       BL   @PTSEND            R0 = 0 sent; 1 one was not taken in time; R1 = the bytes taken
+       MOV  @PLAYT,R0
+       LI   R1,BUF
+       LI   R2,64              the most to wait for
+       LI   R3,2000
+       BL   @PTRECV            R0 = 0 all 64 came; 1 a byte did not come in time; R1 = the bytes received
+```
+
+Each byte is a handshake: to send, the byte goes to `>5FFE`, `>FFFF` to the flag at `>5FFC`, and the Pico clears the flag's high byte when it has taken it; to receive, `>FE00` goes to the flag and the Pico clears it with the byte at `>5FFE`. When a byte does not come in time the routine withdraws the request (0 to the flag), as the HDX DSR does. A byte that arrives just as that happens can be lost, and a byte `PTSEND` gave up on may or may not have gone, so put a check of your own (a length, a checksum, an answer) on top. `PTFIND` sees only the card's ROM: with `PLAYT=1` the card is there with nothing behind it, and every byte runs out of time. How many bytes the Pico holds for the TI, and how fast WiFi passes them, are not known. Both keep R3, R5, R6 and R9 up and leave the card off.
 
 ### Maps and tiles from the PC (`tools/sktiles.py`)
 
@@ -1067,13 +1098,14 @@ Records need not be written in order (writing 5, then 2, then 9 works; the other
 | `DSK1.NAME` | the TI disk controller's drive 1 (a TIPI can map `DSK1.` to a directory of its own, and then the same name works there) |
 | `PI.DIR.DIR.NAME` | a TIPI: after `PI.` the dots separate directories; a file name's own dot is written `/` (`HELLO/A99`, as xdm99 writes it) |
 | `PI.CLOCK` | the TIPI's clock: one record, `w,mm/dd/yy,HH:MM:SS` (below) |
+| `CLOCK` | a Corcomp-style clock card's clock, and the PicoPEB's other name for `PI.CLOCK`: the same record |
 | `PIO`, `PI.PIO` | a printer: open it for output with `FOUT+FVAR` and `FWRITE` a record a line, as for a file; device options such as `.CR` are part of the name. A TIPI's `PI.PIO` is an Epson ESC/P emulator that makes a PDF, not a pass-through (Press's printing code is the worked example) |
 
 A name may be up to 53 characters (the PAB's limit); the workbench's file-name field takes 31. The kernel runs the **power-up routine of every card** the first time any device is used (as the console does when it starts),
 in CRU order from `>1000`: a TIPI at `>1000` and a TI controller at `>1100` are both ready whichever you open first. (Before 1.6.0 only the first card used was powered up, so a TIPI used first left a TI controller dead.)
 Three files can be open at once, whatever devices they are on; a TIPI's own limit I do not know.
 
-**The clock.** `CLKGET` reads `PI.CLOCK` and fills `DTDOW DTMON DTDAY DTYEAR` (two digits: add 2000) `DTHOUR DTMIN DTSEC`; R0 = 0, or the DSR's error (`>FF`: there is no TIPI), or 1 for a record that is too short. It borrows file handle 2:
+**The clock.** `CLKGET` reads `PI.CLOCK` (a TIPI's or a PicoPEB's) or, when there is no such device, `CLOCK` (since 1.46.0: the name a Corcomp-style clock card uses, and the PicoPEB's other name for the same file). The record is `w,mm/dd/yy,HH:MM:SS` or `w,mm/dd/yy,HH:MM`; it fills `DTDOW DTMON DTDAY DTYEAR` (two digits: add 2000) `DTHOUR DTMIN DTSEC` (0 when there are no seconds). R0 = 0, or `CLOCK`'s DSR error (`>FF`: no clock device), or 1 for a record that is too short (its separators are not checked, so a device giving another form gives wrong numbers). Before 1.46.0 a record without seconds (16 characters) was refused as too short. A PicoPEB set to `TMFT=1` gives the date as `dd/mm/yy`: set the word `DTORD` (0 at start-up) to anything but 0 and `CLKGET` reads it that way; `DTMON` and `DTDAY` are the month and the day either way. Nothing in the record says which order it uses, and a day of 12 or less reads either way, so the program has to know (ask once and keep the answer, for example). It borrows file handle 2:
 
 ```
        BL   @CLKGET
@@ -1085,6 +1117,17 @@ Three files can be open at once, whatever devices they are on; a TIPI's own limi
 ```
 
 **[TI]** `programs/clock.a99` on the workbench disk shows the date and time (ENTER reads it). **[PC]** the same code builds with `skbuild.py`. **Tested** against a model of a TIPI in the simulator (a second card with its own power-up, `PI.` files, a clock); **not** against a real TIPI's DSR.
+
+### The PicoPEB
+
+The PicoPEB (and the PicoPEB CR) is a Raspberry Pi Pico board in the side port that stands in for a whole expansion box: 32K, SAMS, disk drives, a TIPI-like card, sound and more, set in its `autoload.cfg`. The kernel runs on it (F18PAINT 2.2.4 was run on one). What a kernel program should know, from the PicoPEB's own documents (the ppebcr-docs repository) and a disassembly of its DSR ROM; none of it tried on one here:
+
+- **The TIPI's messages.** Its DSR card (CRU `>1100` unless moved) has `TIPI` as its first device, so `TPFIND` and `TMINIT` find it. Its message routines use a buffer in the card's RAM instead of the TIPI's ports; since 1.46.0 `TPFIND` knows that ROM (R1 = 2) and `TPSEND` and `TPRECV` drive it with the same time and length limits as on a TIPI, and `lib/tipimouse.a99` uses them there (the descriptor's byte at +1 is 2). Before 1.46.0 the mouse called the PicoPEB's own routines, which wait as long as the Pico takes and write every byte of an answer, whatever the buffer holds. Its documents name the mouse, `PI.TCP` (a single client socket) and `PI.CLOCK`; which other TIPI messages the Pico answers is not documented.
+- **The clock.** `PI.CLOCK` (and `CLOCK`) is set from the network over WiFi. `TMFT=1` gives the date as `dd/mm/yy`: see `DTORD`, above.
+- **No RS232.** There is no TMS9902, so `lib/sermouse.a99` and `lib/pio.a99` find nothing to drive; the card at `>1300` is there for the Digi-Port sound only. For bytes to and from the outside, `lib/plaything.a99` (experimental).
+- **SAMS.** 2 MB or 8 MB, depending on the board's firmware. Myarc mode (`MYARC=1`, or `CALL MYARCON`) turns the SAMS off to use its memory and CRU base for a Myarc card, and the kernel's loader then refuses to start (no memory card); `RAMBO=1` maps SAMS memory at `>4000` while no card ROM is on, which the kernel does not use.
+- **The LOAD interrupt.** With `KBLOAD=1` (CTRL ALT PAUSE) or `RESET=2` (the reset button takes a snapshot and opens the PicoPEB's menu) the PicoPEB raises the console's LOAD interrupt, which takes its workspace and address from `>FFFC` and `>FFFE`. While a kernel program runs, `>E000-FFFF` holds whatever SAMS page is mapped there, so those two words are a module's code or data: the TI jumps somewhere arbitrary. Leave both settings off while you use a kernel program, or quit it first.
+- **Slot A at start-up.** The kernel cleared only half of `>2000-3FFF` before 1.44.0; on a PicoPEB that half did not start as zeros, which is how F18PAINT found the bug. Rebuild a program made with 1.43.0 or before.
 
 ### Pictures
 

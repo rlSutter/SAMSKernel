@@ -7,7 +7,8 @@
 *   2. it has PGMIN pages or more (appcfg.a99; 128 = 512K);
 *   3. every page from PGDATA up holds what is written to it;
 *   4. an F18A (or a PICO9918) answers (lock-safe unlock); in a V9938
-*      kernel (app.json "video": "v9938"), a V9938 answers instead.
+*      kernel (app.json "video": "v9938"), a V9938 answers instead; in a
+*      TMS9918A kernel (app.json "video": "tms9918a") there is no check.
 * A failed check shows a refusal screen in 40-column text with the console's
 * own font (the stock VDP can show that much) and waits for FCTN = (the
 * console ISR's QUIT) to go back to the title.
@@ -115,6 +116,12 @@ ST2A   CLR  *R1+
        MOV  R0,@BADPG
        LI   R1,MSGBAD
        B    @REFUSE
+       .ifdef TMS9918
+* a kernel for a stock 9918A (app.json "video": "tms9918a"): every video chip
+* the TI has runs it (an F18A or a PICO9918 in its power-up state is a 9918A
+* with more), so there is nothing to ask and nothing to refuse
+ST3
+       .endif
        .ifdef V9938
 ST3    BL   @V99DET            R0 = 1 for a V9938 (app.json "video")
        MOV  R0,R0
@@ -122,14 +129,26 @@ ST3    BL   @V99DET            R0 = 1 for a V9938 (app.json "video")
        LI   R1,MSGF18          (the build writes the V9938 refusal here)
        B    @REFUSE
 ST4
-       .else
+       .endif
+       .ifndef V9938
+       .ifndef TMS9918
 ST3    BL   @F18UNL            lock-safe: unlocks only if not unlocked
        BL   @F18DET            R0 = 1 for an F18A
+       .ifdef DUAL
+* a --dual cartridge (skbuild --dual, docs/TMS9918A.md): without an F18A the
+* 9918A's kernel and modules, the second bank set, are loaded: no refusal
+       MOV  R0,R0
+       JEQ  ST4A
+       BL   @F18RDV
+ST4A
+       .else
        MOV  R0,R0
        JNE  ST4
        LI   R1,MSGF18
        B    @REFUSE
 ST4    BL   @F18RDV
+       .endif
+       .endif
        .endif
        .ifdef DISKBOOT
        BL   @DSKBOOT           every bank from its disk file (or a refusal)
@@ -158,8 +177,11 @@ DKC2   CLR  *R1+
        BL   @CURINI            slot B is at its default pair again
        .ifdef V9938
        BL   @V99DET            V99FLG, which the clears took
-       .else
+       .endif
+       .ifndef V9938
+       .ifndef TMS9918
        BL   @F18DET            F18FLG and VDPPIC, which the clears took
+       .endif
        .endif
        B    @>A000             the kernel (KSTART)
        .else
@@ -171,10 +193,22 @@ ST5    MOV  *R1+,*R2+
        DEC  R3
        JNE  ST5
        LI   R1,CBANK0+2        bank 1 (the kernel) -> >A000
+       .ifdef DUAL
+       MOV  @F18FLG,R0         no F18A: the second set's kernel
+       JNE  ST5A
+       LI   R1,KSEL2
+ST5A
+       .endif
        LI   R2,>A000
        BL   @SCRTCH
 * the other banks: BANKTB lists (bank number, SAMS page), ended by 0
        LI   R8,BANKTB
+       .ifdef DUAL
+       MOV  @F18FLG,R0         ... and its table
+       JNE  ST5B
+       LI   R8,BANKTB2
+ST5B
+       .endif
 ST6    MOV  *R8+,R1            the bank number
        JEQ  ST7                0: the list's end
        SLA  R1,1               its select address: >6000 + 2n
@@ -350,14 +384,19 @@ BADPG  EQU  >8370              the failing page, for the message (scratchpad)
 
        COPY "vdp.a99"
        .ifndef V9938
+       .ifndef TMS9918
        COPY "f18a.a99"
+       .endif
        .endif
        COPY "pager.a99"
        COPY "amsinit.a99"
        .ifdef V9938
        COPY "v99det.a99"
-       .else
+       .endif
+       .ifndef V9938
+       .ifndef TMS9918
        COPY "f18det.a99"
+       .endif
        .endif
        .ifdef DISKBOOT
        COPY "dskboot.a99"

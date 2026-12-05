@@ -1,0 +1,164 @@
+*======================================================================
+* main.a99 - the TMS9918A kernel's test (tests/test_kernel.py, group
+* tms9918): the boot screen in Text 40, a key for each mode, a key that makes
+* every F18A-only call there is, the colour roles read back.
+*   G  Graphics I with a sprite      H  Graphics II     M  Multicolor
+*   T  ask for Text 80 and 30 rows   P  the F18A's calls (none may bite)
+*   1-5  colour scheme n             R  ROLCLR of all 16 roles
+*   V  VSHIFT: copy row 1 to row 3   Q  quit
+*======================================================================
+       COPY "kernel.equ"
+       COPY "macros.a99"
+
+RET0   EQU  APPRAM              what VMODE answered: R0 and R1
+RET1   EQU  APPRAM+2
+ROLES  EQU  APPRAM+16           16 bytes: ROLCLR of each role
+
+       AORG >C000
+       DATA INIT,TICK,REDRAW,0
+
+INIT   .enter
+       BL   @REDRAW
+       .leave
+       RT
+
+* the boot screen: a line on row 1, another on the last row, whatever the
+* geometry (COLS and ROWS are 40 and 24 in this kernel)
+REDRAW .enter
+       LI   R0,COLS+2
+       LI   R1,MSG
+       LI   R2,(RTEXT*16+RBG)*256
+       BL   @PUTS
+       LI   R0,(ROWS-1)*COLS
+       LI   R1,MSGL
+       LI   R2,(RTEXT*16+RBG)*256
+       BL   @PUTS
+       .leave
+       RT
+
+TICK   .enter
+       CI   R0,>4700                  G: Graphics I, a sprite
+       JNE  TK1
+       LI   R0,VMGM1
+       LI   R1,VOSPR+VOS16
+       BL   @VMODE
+       BL   @SPRITE
+       JMP  TK9
+TK1    CI   R0,>4800                  H: Graphics II
+       JNE  TK2
+       LI   R0,VMGM2
+       LI   R1,VOSPR
+       BL   @VMODE
+       JMP  TK9
+TK2    CI   R0,>4D00                  M: Multicolor
+       JNE  TK3
+       LI   R0,VMMC
+       CLR  R1
+       BL   @VMODE
+       JMP  TK9
+TK3    CI   R0,>5400                  T: Text 80 with 30 rows and the rest
+       JNE  TK4
+       LI   R0,VMT80
+       LI   R1,VO30+VOPOS+VOTE1+VOSE1+VOSPR
+       BL   @VMODE
+       MOV  R0,@RET0
+       MOV  R1,@RET1
+       BL   @REDRAW
+       JMP  TK9
+TK4    CI   R0,>5000                  P: everything of the F18A's
+       JNE  TK5
+       BL   @F18CAL
+       JMP  TK9
+TK5    CI   R0,>5200                  R: the roles' colours
+       JNE  TK6
+       CLR  R5
+TK5A   MOV  R5,R0
+       BL   @ROLCLR
+       SWPB R0
+       MOVB R0,@ROLES(R5)
+       INC  R5
+       CI   R5,16
+       JL   TK5A
+       JMP  TK9
+TK6    CI   R0,>3100                  1-5: the colour schemes
+       JL   TK7
+       CI   R0,>3500
+       JH   TK7
+       SWPB R0
+       AI   R0,-'1'
+       BL   @SETSCH
+       JMP  TK9
+TK7    CI   R0,>5600                  V: VSHIFT, row 1 to row 3
+       JNE  TK8
+       LI   R0,COLS
+       LI   R1,3*COLS
+       LI   R2,1
+       CLR  R3
+       BL   @VSHIFT
+       JMP  TK9
+TK8    CI   R0,>5100                  Q: quit
+       JNE  TK9
+       SETO @QUITF
+TK9    .leave
+       RT
+
+* a sprite of solid pixels at (40, 50), in the accent colour
+SPRITE .enter
+       LI   R0,SPTAB
+       BL   @VWAD
+       LI   R2,32
+       SETO R1
+SP1    MOVB R1,@VDPWD
+       DEC  R2
+       JNE  SP1
+       LI   R0,RACCNT
+       BL   @ROLCLR
+       SWPB R0
+       MOVB R0,@SAT1+3
+       LI   R0,SATAB
+       LI   R1,SAT1
+       LI   R2,5
+       BL   @VMBW
+       .leave
+       RT
+
+* every call a program written for the F18A makes: the unlock, the palette,
+* registers above VR7 by VREG and by VDPWR (the bitmap layer, scrolling, the
+* ECM, the GPU's trigger), the lock.  None may reach the chip.
+F18CAL .enter
+       BL   @F18UNL
+       CLR  R0
+       LI   R1,PALW
+       LI   R2,2
+       BL   @F18PAL
+       LI   R0,VR_ECM
+       LI   R1,>4000
+       BL   @VREG
+       LI   R0,VR_BMPCT
+       LI   R1,>8000
+       BL   @VREG
+       LI   R0,>9F00
+       BL   @VDPWR
+       LI   R0,>B91C
+       BL   @VDPWR
+       LI   R0,>B91C
+       BL   @VDPWR
+       LI   R0,>B2C0
+       BL   @VDPWR
+       LI   R0,>8E01
+       BL   @VDPWR
+       BL   @F18OFF
+       LI   R0,COLS+2
+       LI   R1,MSGA
+       LI   R2,(RTEXT*16+RBG)*256
+       BL   @PUTS
+       .leave
+       RT
+
+PALW   DATA >0F00,>00F0
+SAT1   BYTE 50,40,0,0,208
+MSG    STRI 'TEXT 40 ON A 9918A'
+MSGL   STRI 'LAST ROW'
+MSGA   STRI 'F18A CALLS SURVIVED'
+       EVEN
+       END

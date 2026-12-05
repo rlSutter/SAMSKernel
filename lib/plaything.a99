@@ -1,0 +1,132 @@
+*======================================================================
+* plaything.a99 - bytes to and from the PicoPEB's serial port or WiFi,
+* through its PlayThing card, with a time limit (an optional include:
+* COPY "plaything.a99" into a module, after kernel.equ).  About 150 bytes;
+* nothing in the kernel changes.  EXPERIMENTAL: the PicoPEB's own
+* documents call the PlayThing experimental, and this has not run on one.
+*
+* PTFIND looks for the card; PTSEND sends bytes; PTRECV receives them.
+*
+* WHAT IT IS.  The PicoPEB has no TMS9902, so lib/sermouse.a99 and the
+* RS232 routines of programs written for a TI RS232 card do not work on it
+* (its card at >1300 is there for the Digi-Port sound only).  Its PlayThing
+* card (CRU >1D00, set PLAYT in the PicoPEB's configuration) carries bytes
+* between the TI and the Pico, which passes them to its serial port
+* (PLAYT=2, with MODE and BAUD set) or over WiFi (PLAYT=3).  PLAYT=1 turns
+* the card on with nothing behind it: every send and receive then runs out
+* of time.
+*
+* WHAT IS VERIFIED.  Nothing here has run on a PicoPEB.  The exchange is
+* the one in the HDX DSR's source (hdx232-p01.a99, F. G. Kaal; its ROM is
+* the PicoPEB's plaything.ROM), tested against a model of that reading
+* (tools/plaything.py), not of the card.  What is read there:
+*   - with the card's ROM on (SBO 0), the word at >5FFC is a flag and the
+*     byte at >5FFE the data;
+*   - to send a byte: put it at >5FFE, write >FFFF to >5FFC, wait until
+*     the flag's high byte is 0;
+*   - to receive one: write >FE00 to >5FFC, wait until the flag's high
+*     byte is 0, then the byte is at >5FFE;
+*   - the HDX DSR stops waiting after a while and writes 0 to the flag;
+*     its comment there says a byte may be missed that way.  So may these
+*     routines: a byte that arrives just as PTRECV gives up can be lost,
+*     and a byte PTSEND gave up on may or may not have gone.  Put your own
+*     check (a length, a checksum, an answer) on top, as the HDX protocol
+*     does.
+* Not known: how many bytes the Pico holds for the TI before it drops
+* some, and how fast WiFi passes them.
+*
+* Interrupts must be masked (LIMI 0), as everywhere in the kernel; the
+* SAMS's registers must be off (the kernel leaves them so between its own
+* calls).  The card is left off.  They keep R3, R5, R6 and R9 and up.
+*======================================================================
+
+PTFLAG EQU  >5FFC                the flag (a word)
+PTBYTE EQU  >5FFE                the data byte
+
+* PTFIND - is there a PlayThing card?  R0 = its CRU base (0 means >1D00,
+* the PicoPEB's).  R0 = that CRU base if a card's ROM is there (>AA at
+* >4000), or 0.  This cannot tell whether a serial port or WiFi is behind
+* it (PLAYT=2 or 3) or nothing (PLAYT=1): only an answer can.  The card is
+* left off.  Uses R0, R12.
+PTFIND MOV  R0,R12
+       JNE  PTF1
+       LI   R12,>1D00
+PTF1   SBO  0
+       CB   @>4000,@PTHAA
+       SBZ  0
+       JNE  PTF2
+       MOV  R12,R0
+       RT
+PTF2   CLR  R0
+       RT
+
+* PTSEND - send bytes.  R0 = the card's CRU base (PTFIND), R1 = the bytes,
+* R2 = how many (0 to 65,535), R3 = how many times to look for the Pico
+* taking each byte before giving up (0: as long as it takes; 65,535 is
+* about a second).  R0 = 0 all sent; 1 a byte was not taken in time (its
+* request is withdrawn).  R1 = the bytes taken.  Uses R0-R2, R4, R7, R8,
+* R12.
+PTSEND MOV  R11,R4             (PTW is called with BL)
+       MOV  R0,R12
+       SBO  0
+       CLR  R0                 taken so far
+       MOV  R2,R2
+       JEQ  PTOK
+PTS1   MOVB *R1+,@PTBYTE       the byte
+       SETO @PTFLAG            "take it"
+       BL   @PTW
+       JNE  PTTO
+       INC  R0
+       DEC  R2
+       JNE  PTS1
+PTOK   MOV  R0,R1
+       CLR  R0
+       SBZ  0
+       B    *R4
+
+* PTRECV - receive bytes.  R0 = the card's CRU base, R1 = the buffer, R2 =
+* how many to wait for (0 to 65,535), R3 = how many times to look for each
+* byte before giving up (0: as long as it takes).  R0 = 0 all R2 received;
+* 1 a byte did not come in time (the request is withdrawn).  R1 = the
+* bytes received; nothing is written past them.  A short R3 with a large
+* R2 takes whatever has come in.  Uses R0-R2, R4, R7, R8, R12.
+PTRECV MOV  R11,R4
+       MOV  R0,R12
+       SBO  0
+       CLR  R0
+       MOV  R2,R2
+       JEQ  PTOK
+PTR1   LI   R7,>FE00           "give me a byte"
+       MOV  R7,@PTFLAG
+       BL   @PTW
+       JNE  PTTO
+       MOVB @PTBYTE,*R1+
+       INC  R0
+       DEC  R2
+       JNE  PTR1
+       JMP  PTOK
+
+* not in time: the request withdrawn, R1 = the count so far, R0 = 1
+PTTO   CLR  @PTFLAG
+       MOV  R0,R1
+       LI   R0,1
+       SBZ  0
+       B    *R4
+
+* PTW - wait until the flag's high byte is 0, looking at most R3 times (0:
+* no limit).  EQ: it is.  NE: not in time.  Uses R7, R8.
+PTW    MOV  R3,R8
+       JEQ  PTW3
+PTW1   MOVB @PTFLAG,R7
+       JEQ  PTW2
+       DEC  R8
+       JNE  PTW1
+       CI   R8,1               NE
+       RT
+PTW3   MOVB @PTFLAG,R7
+       JNE  PTW3
+PTW2   C    R8,R8              EQ
+       RT
+
+PTHAA  BYTE >AA
+       EVEN

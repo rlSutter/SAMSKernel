@@ -24,6 +24,8 @@ SIG = (0x0202, 0xF100, 0xD802, 0x5FFD, 0x90A0, 0x5FF9, 0x16FD)
 
 
 class TipiPorts:
+    lo, hi = 0x5FF8, 0x5FFF          # the addresses it answers (sim9900)
+
     def __init__(self, delay=40, dead=False, die_after=None):
         self.delay = delay
         self.dead = dead

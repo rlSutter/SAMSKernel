@@ -66,11 +66,11 @@ An application without `"resident"` builds exactly as before.
 
 ## The budget, and what to do when it runs out
 
-The kernel may be 7,680 bytes (`>A000-BDFF`); the page-pool bitmap is at `>BE00-BFFF`. The kernel itself is 6,970 bytes (1.44.0):
-**about 710 bytes for resident code**, shared with every other thing you put there, and up to 480 more with a smaller pool
+The kernel may be 7,680 bytes (`>A000-BDFF`); the page-pool bitmap is at `>BE00-BFFF`. The kernel itself is 7,024 bytes (1.46.1):
+**about 656 bytes for resident code**, shared with every other thing you put there, and up to 480 more with a smaller pool
 bitmap (below). **`LINEIN` (about 1,130 bytes as resident code since it gained its scrolling field and long lines, with `RSUM` and `RCALL` in the test
-application) no longer fits the default room**: the test application declares `"pool_max_pages": 512` (a 64-byte bitmap, room for a kernel
-of 8,128 bytes; until 1.43.0 it was 1,024 pages and 8,064 bytes, which 1.44.0's 56 more bytes of kernel ran past). A program that wants the line editor in the kernel's pages and has no use for a pool of more than 512 pages can do the same;
+application) no longer fits the default room**: the test application declares `"pool_max_pages": 256` (a 32-byte bitmap, room for a kernel
+of 8,160 bytes; until 1.43.0 it was 1,024 pages and 8,064 bytes, which 1.44.0's 56 more bytes of kernel ran past, and until 1.45.0 512 pages and 8,128 bytes, which 1.46.0's 44 more ran past; 1.46.1's 10 more leave it 4 bytes to spare, so the kernel's next growth takes it to 64 pages). A program that wants the line editor in the kernel's pages and has no use for a pool of more than 256 pages can do the same;
 the alternative is to `COPY` it into each module that prompts. `skbuild` refuses a kernel that runs
 into the bitmap and says how much of it is resident. The levers, in the order I would pull them (the first and the third are built; the second is not):
 

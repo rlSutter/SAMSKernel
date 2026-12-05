@@ -1,0 +1,7 @@
+{
+  "name": "PLAYTHING TEST",
+  "min_pages": 128,
+  "modules": [
+    {"name": "pt", "source": "pt.a99"}
+  ]
+}

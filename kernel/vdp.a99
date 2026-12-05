@@ -34,11 +34,26 @@
 
 * VDPWR - write a VDP register.
 *   R0 = >RRDD  where RR = >80 | register number, DD = data
-VDPWR  SWPB R0                 swap so the data byte is in the high half
+* A kernel for a stock 9918A (app.json "video": "tms9918a") ignores a write to
+* register 8 or above: the chip decodes only the low three bits of the number,
+* so the F18A's palette, scroll, bitmap-layer and unlock writes would land on
+* registers 0-7 and wreck the screen.  Dropped here, they are harmless.
+VDPWR
+       .ifdef TMS9918
+       CI   R0,>8800           a register the chip does not have?
+       JHE  VDPWX              (the high byte is >80 | the number: logical)
+       .endif
+       SWPB R0                 swap so the data byte is in the high half
        MOVB R0,@VDPWA         data byte first
        SWPB R0
        MOVB R0,@VDPWA         then >80|reg
-       RT
+VDPWX  RT
+* ROLCLR (video9918.a99) in a kernel for any other chip: a colour role is its
+* palette entry there, so the routine is a return, and one source builds for
+* both (a call costs nothing in the kernel: this is the RT above)
+       .ifndef TMS9918
+ROLCLR EQU  VDPWX
+       .endif
 
 * VSHOW - turn the display on, as VMODE set it up (VR1 from VR1CPY, with
 * the display bit).  For a program that set its mode with VODOFF, drew,

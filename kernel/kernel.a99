@@ -139,8 +139,11 @@ KX3    DEC  R8                 a frame less
 KX4    LIMI 0
        .ifdef V9938
        BL   @V99OFF            the V9938 as the console expects it
-       .else
+       .endif
+       .ifndef V9938
+       .ifndef TMS9918
        BL   @F18OFF            the F18A as at power-up
+       .endif
        .endif
        LI   R12,AMSCRU         the memory card as at power-up: mapping off
        SBZ  1
@@ -154,16 +157,25 @@ KXFF   DATA >FFFF
        COPY "vdp.a99"
        .ifdef V9938
        COPY "v9938.a99"
-       .else
+       .endif
+       .ifndef V9938
+       .ifndef TMS9918
        COPY "f18a.a99"
+       .endif
        .endif
        COPY "pager.a99"
        COPY "keys.a99"
        COPY "text.a99"
        .ifdef V9938
        COPY "video99.a99"
-       .else
+       .endif
+       .ifdef TMS9918
+       COPY "video9918.a99"
+       .endif
+       .ifndef V9938
+       .ifndef TMS9918
        COPY "video.a99"
+       .endif
        .endif
        COPY "modules.a99"
 * The parts an application may leave out (app.json "omit": the build defines

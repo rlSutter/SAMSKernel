@@ -161,9 +161,21 @@ V99FLG EQU   >2018
 * a V9938 kernel: R#9 as the kernel writes it (bit 1: 50 Hz; the build sets
 * it from app.json "v9938_pal"; VMODE adds bit 7, 212 lines, for 26 rows)
 V99R9  EQU   >201A
+* a TMS9918A kernel (1.47.0): the colour of each of the 16 roles on the 9918A's
+* fixed 16 colours (a byte each), and what LDSCHM keeps while it works out
+* the nearest colour of each (the scheme's pointer and the role it is at),
+* and the text colour byte (foreground << 4 | background, in the high byte)
+ROLMAP EQU   >2020
+RLPTR  EQU   >2030
+RLIDX  EQU   >2032
+TXCOLB EQU   >2034
 * non-zero while KPFR calls the frame hook: the program was in the middle of a
 * VRAM transfer, and a hook must leave the VDP alone (1.42.0)
 FRMSTR EQU   >201C
+* CLKGET (1.46.0): 0 the clock's record gives the date as mm/dd/yy (TIPI's,
+* the Corcomp's, a PicoPEB's by default); not 0 as dd/mm/yy (a PicoPEB set
+* to TMFT=1).  0 at boot; a program sets it
+DTORD  EQU   >201E
 VMNUM  EQU  >20E8            the video mode set by VMODE (0-4)
 VMOPT  EQU  >20EA            its options
 TXCOLS EQU  >20EC            columns of the text screen (80, 40 or 32)
@@ -366,8 +378,16 @@ VMDEF  EQU   VO30+VOPOS
 
 * The text routines' geometry: set by VMODE
 * (the boot mode's columns: use TXCOLS in code that must follow the mode)
+* A kernel for a stock 9918A (app.json "video": "tms9918a", docs/TMS9918A.md)
+* boots in Text 40 with 24 rows, so a program that indexes the screen by
+* row * COLS + column follows it when it is built for that chip.
+       .ifdef TMS9918
+COLS   EQU   40
+ROWS   EQU  24
+       .else
 COLS   EQU   80
 ROWS   EQU  30
+       .endif
 
 * VRAM.  Every mode but Graphics II uses this one map, laid out so that the
 * enhanced colour modes (which add pattern planes at +>800 and sprite planes at

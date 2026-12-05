@@ -3,7 +3,7 @@
 
   python3 tests/test_kernel.py [group ...]      (no names: all)
 
-Groups: sources dbg sams16 tipi hfdccru linein resident poolmax poolscan slotd trim textonly fastmap fileprog fplayout framehook brkflag editorapp sourcesdisk jumpcheck fileapi dsdd dsddworkbench editorpages reversi reversiti joystick files2 native nativemods nativedisk tiprograms workbench workbenchfull boot refusal ram keys quit modules files browser modes modesquit music rom realdsr v9938
+Groups: sources dbg sams16 tipi hfdccru linein resident poolmax poolscan slotd trim textonly fastmap fileprog fplayout framehook brkflag editorapp sourcesdisk jumpcheck fileapi dsdd dsddworkbench editorpages reversi reversiti joystick files2 native nativemods nativedisk tiprograms workbench workbenchfull boot refusal ram keys quit modules files browser modes modesquit music rom realdsr v9938 tms9918
 Builds the examples first (tools/skbuild.py; XAS99 or ./xdt99 needed).
 The 'rom' group runs the real console ROM's interrupt routine when
 TI_CONSOLE_ROM names your own copy of the 8K console ROM (a raw dump, or
@@ -158,6 +158,27 @@ def quit_():
         check(pal.get(7) == 0x4EF and pal.get(15) == 0xFFF, 'standard palette restored')
         check(not mapping, 'SAMS mapping off at the reset')
         check(getattr(m, 'at_reset_unlocked', True) is False, 'the F18A locked again before the reset, as at power-up (the console\'s reset does not lock it)')
+        check(not getattr(m, 'pico_resets', None) and (50, 0xC0) not in getattr(m, 'regwrites', []), 'on an F18A no VR50 reset is written (bit 6 there is the GPU\'s line trigger)')
+    # a PICO9918 (1.46.1): a VR57 write does not lock it; VR50 = >C0 does (tools/sim9900.py pico_reg, from its source)
+    m, cpu, halt = sim9900.run(c, keys='<F-=>e', frames=300, setup=lambda m: setattr(m, 'pico', True))
+    r = getattr(m, 'at_reset', None)
+    check(r is not None and getattr(m, 'pico_resets', None) == [0xC0] and getattr(m, 'at_reset_unlocked', True) is False,
+          'a PICO9918 locked again before the reset, by VR50 = >C0 (it ignores the F18A\'s VR57 lock): %s %s' % (getattr(m, 'pico_resets', None), getattr(m, 'at_reset_unlocked', None)))
+    if r:
+        regs, pal, mapping = r
+        check(regs[49] == 0 and regs[50] == 0 and regs[15] == 0 and pal.get(7) == 0x4EF and pal.get(15) == 0xFFF and not mapping,
+              'on a PICO9918 too: its registers reset, its palette its own, the SAMS mapping off')
+    # the model itself: one >1C to VR57 leaves a PICO9918 unlocked, as 1.46.0 left it
+    m2 = sim9900.Machine(c, f18a=True); m2.pico = True
+    for b in (0x1C, 0xB9, 0x1C, 0xB9):
+        m2.wb(0x8C02, b)
+    u1 = m2.unlocked
+    for b in (0x1C, 0xB9):
+        m2.wb(0x8C02, b)
+    u2 = m2.unlocked
+    for b in (0xC0, 0xB2):
+        m2.wb(0x8C02, b)
+    check(u1 and u2 and not m2.unlocked and m2.vregs[50] == 0, 'the PICO9918 model: unlocked by two >1C writes to VR57, still unlocked after a third (the F18A\'s lock), locked by VR50 = >C0')
 
 def modules():
     c = build('diag')
@@ -170,6 +191,10 @@ def modules():
     check(m3.palette.get(1) == 0x3A4, 'CTRL 3 loads colour scheme 1 (SETSCH)')
     m4, cpu, halt = sim9900.run(c, keys='<F-=>e', frames=300)
     check(getattr(m4, 'at_reset', None) is not None, 'quit from the diagnostic')
+    m5, cpu, halt = sim9900.run(c, frames=200, setup=lambda m: setattr(m, 'pico', True))
+    m6, cpu, halt = sim9900.run(c, frames=200)
+    check(any('PICO9918' in l for l in lines(m5)) and not any('F18A 1.' in l for l in lines(m5)) and any('F18A 1.9' in l for l in lines(m6)),
+          'the diagnostic names a PICO9918 (1.46.1), and an F18A with its version (1.9)')
 
 def files():
     c = build('diag')
@@ -1491,7 +1516,7 @@ def resident():
     check(rb[2] == 0x0D00 and got.upper() == 'HI', 'module B: the resident LINEIN read "hi" and ENTER (>%04X, %r)' % (rb[2], got))
     # a build without resident code is unchanged
     r0 = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'examples', 'hello')], capture_output=True, text=True)
-    check('resident code' not in r0.stdout and 'kernel 6' in r0.stdout, 'an application without resident code builds as before (%s)' % [l for l in r0.stdout.split('\n') if l.startswith('kernel')][0][:60])
+    check('resident code' not in r0.stdout and any(l.startswith('kernel ') and l.split()[1].isdigit() for l in r0.stdout.split('\n')), 'an application without resident code builds as before (%s)' % [l for l in r0.stdout.split('\n') if l.startswith('kernel')][0][:60])
     def variant(edit_json=None, edit_res=None):
         d = tempfile.mkdtemp()
         shutil.copytree(os.path.join(ROOT, 'tests', 'apps', 'resident'), d + '/app')
@@ -1524,11 +1549,11 @@ def poolmax():
             open(d + '/app/resident.a99', 'a').write(edit_res)
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), d + '/app', '--out', d + '/out'], capture_output=True, text=True)
         return r, d + '/out'
-    big = '       BSS  50\n'
+    big = '       BSS  4\n'
     r, out = build_variant(lambda j: j.pop('pool_max_pages', None))
     check(r.returncode != 0 and 'page-pool bitmap' in (r.stdout + r.stderr), 'with the default bitmap (512 bytes) the test application\'s resident code (LINEIN, with its scrolling field and long lines, is about 1,130 bytes) does not fit: %s' % (r.stdout + r.stderr).strip().split('\n')[-1][:90])
     r, out = build_variant(lambda j: j.update(pool_max_pages=256), big)
-    check(r.returncode == 0 and 'at >BFE0' in r.stdout, 'with "pool_max_pages": 256 (a 32-byte bitmap at >BFE0) it fits with 50 more bytes: %s' % [l for l in r.stdout.split('\n') if l.startswith('kernel')])
+    check(r.returncode == 0 and 'at >BFE0' in r.stdout, 'with "pool_max_pages": 256 (a 32-byte bitmap at >BFE0) it fits with 4 more bytes: %s' % [l for l in r.stdout.split('\n') if l.startswith('kernel')])
     syms = asmharness.symbols(os.path.join(out, 'kernel.equ'))
     check(syms['poolbm'] == 0xBFE0 and syms['poolmx'] == 256 and syms['poolwd'] == 16, 'kernel.equ says: POOLBM >%04X, POOLMX %d, POOLWD %d' % (syms['poolbm'], syms['poolmx'], syms['poolwd']))
     c = open(glob.glob(out + '/*8.bin')[0], 'rb').read()
@@ -1607,7 +1632,7 @@ def sourcesdisk():
         for m in re.finditer(r'^\s+COPY\s+"([^"]+)\.a99"', text, re.M):
             if m.group(1).lower() not in have:
                 missing.add(m.group(1).lower())
-    check(missing == {'appcfg', 'appname', 'appmsg', 'modid', 'v9938', 'v99det', 'video99'}, 'every COPY target is on the disk except the files the build writes for each application (modid only for a module-program host) and the V9938 build\'s three (SRCNOTES says so): %s' % sorted(missing))
+    check(missing == {'appcfg', 'appname', 'appmsg', 'modid', 'v9938', 'v99det', 'video99', 'video9918'}, 'every COPY target is on the disk except the files the build writes for each application (modid only for a module-program host) and the V9938 and TMS9918A builds\' four (SRCNOTES says so): %s' % sorted(missing))
     info = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.environ['XAS99']), 'xdm99.py'), out], capture_output=True, text=True).stdout.split('\n')[0]
     used = int(re.search(r':\s+(\d+) used\s+(\d+) free', info).group(1))
     check('SOURCES' in info and '2S/2D' in info and used < 1400, 'a double-density disk named SOURCES with room to spare (under 1,400 of 1,440 sectors used): %s' % info.strip())
@@ -1674,11 +1699,11 @@ def trim():
     check(r.returncode != 0 and 'omit' in (r.stdout + r.stderr), 'an unknown part is refused')
     r, size, img = variant('examples/hello', lambda j: j.update(omit=['pool'], pool_max_pages=256))
     check(r.returncode != 0 and 'pool_max_pages' in (r.stdout + r.stderr), '"omit": ["pool"] with "pool_max_pages" is refused: one or the other')
-    # room for resident code: the resident test application (LINEIN: about 1,050 bytes) with 500 more bytes does not fit with a pool and
+    # room for resident code: the resident test application (LINEIN: about 1,130 bytes) with 250 more bytes (300 before 1.46.0) does not fit with a pool and
     # fits without one
-    big = lambda d: open(d + '/resident.a99', 'a').write('       BSS  300\n')
+    big = lambda d: open(d + '/resident.a99', 'a').write('       BSS  250\n')
     r, size, img = variant('tests/apps/resident', lambda j: j.pop('pool_max_pages', None), big)
-    check(r.returncode != 0 and 'page-pool bitmap' in (r.stdout + r.stderr), 'resident code with 300 more bytes does not fit beside a full-size pool bitmap')
+    check(r.returncode != 0 and 'page-pool bitmap' in (r.stdout + r.stderr), 'resident code with 250 more bytes does not fit beside a full-size pool bitmap')
     r, size, img = variant('tests/apps/resident', lambda j: (j.pop('pool_max_pages', None), j.update(omit=['pool'])), big)
     check(r.returncode == 0 and size is not None and size > 7680, 'with the pool left out the same kernel fits: %s bytes, more than the 7,680 the bitmap allows' % size)
 
@@ -3276,7 +3301,7 @@ def motion():
     out = r.stdout + r.stderr
     check(r.returncode != 0 and 'SPM' in out and '"motion' in out, 'a program that calls SPMINI and the rest without "motion": true is refused by name: %s' % out.strip().split('\n')[-1][:100])
     r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'examples', 'hello'), '--out', d + '/h'], capture_output=True, text=True)
-    check('kernel 6970 bytes' in r.stdout, 'without the feature the kernel is still 6,970 bytes')
+    check('kernel 7024 bytes' in r.stdout, 'without the feature the kernel is still 7,024 bytes')
     r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'tests', 'apps', 'motiontest'), '--out', d + '/m'], capture_output=True, text=True)
     n = re.search(r'kernel (\d+) bytes', r.stdout)
     check(n and 7300 < int(n.group(1)) < 7600, 'with motion and its helpers the kernel is %s bytes' % (n.group(1) if n else '?'))
@@ -4217,6 +4242,31 @@ def tipimouse():
     r = call('tmsetl', r0=D, r1=0)
     check(r[0] == 0 and m.rw(D + 10) == 1 and len(m.pi_sent) == 4 + 1 + 6 and not P.errors, 'TMSETL through the ports: settled after six replies, the left button taken as held: R0 = %d' % r[0])
     m.pi_ports = None; m.pirom_msg[:] = rom0
+    # on a PicoPEB (1.46.0): TPSEND and TPRECV through its message buffer
+    import ppebmail
+    Q = ppebmail.PpebMailbox().attach(m)
+    r = fresh()
+    check(r[0] == 0 and m.rw(D) == 0x1002, 'on the PicoPEB\'s ROM TMINIT chooses TPSEND and TPRECV through its buffer (+0 = >%04X, +1 = 2)' % m.rw(D))
+    M = Mouse(100, 50, 255, 191)
+    bad = []
+    for dx, dy, bb in ((5, 253, 9), (156, 2, 0x0B), (0, 0, 8), (127, 128, 0x0C)):
+        m.pi_replies.append(bytes([dx, dy, bb]))
+        want = M.poll(dx, dy, bb)
+        r = call('tmpoll', r0=D)
+        if [r[0]] + r[1:5] != [0] + want:
+            bad.append(((dx, dy, bb), r[:5], want))
+    check(not bad and m.pi_calls == [] and m.pi_sent == [b'\x20'] * 4 and not Q.errors and not m.pi_on,
+          'TMPOLL on a PicoPEB: the request >20 in its buffer, the pointer and buttons as the model, the ROM\'s routines never called: %s %s' % (bad, Q.errors[:2]))
+    before = bytes(m.rb(D + i) for i in range(28))
+    m.pi_replies.append(b'\x05\x05\x09\x77\x66')
+    r = call('tmpoll', r0=D)
+    after = bytes(m.rb(D + i) for i in range(28))
+    Q.dead = True; m.ww(D + 18, 40)
+    r2 = call('tmpoll', r0=D, r10=0x3E00)
+    r3 = call('tmsetl', r0=D, r1=0, r10=0x3E00)
+    check(r[0] == 1 and after[:13] == before[:13] and after[16:] == before[16:] and r2[0] == 2 and r2[10] == 0x3E00 and r3[0] == 3 and not m.pi_on,
+          'on a PicoPEB a reply of five bytes gives R0 = 1 and nothing written past +15; a Pico that does not answer gives TMPOLL R0 = 2 and TMSETL R0 = 3, not a hang: %s %s %s' % (r[0], r2[0], r3[0]))
+    m.pi_ports = None; m.pirom_msg[:] = rom0
 
 def pio():
     """lib/pio.a99 against a MODEL of a parallel-port card (tools/sim9900.py pp_card), from the register map in PIO-NewStnd1a.pdf and the handshake
@@ -4587,6 +4637,197 @@ def tipimsg():
     check(all(keep), 'TPSEND and TPRECV keep R3-R6, R10 (the stack balanced) and up, whether the Pi answers or not: %s' % keep)
     m.pi_ports = None; m.pirom_msg[:] = rom0
 
+    # the PicoPEB (1.46.0): its ROM's message buffer, from a disassembly of its DSR.ROM (tools/ppebmail.py)
+    import ppebmail
+    def mail(**kw):
+        m.pirom_msg[:] = rom0
+        m.pi_sent.clear(); m.pi_replies.clear(); m.pi_mouse = None
+        return ppebmail.PpebMailbox(**kw).attach(m)
+    Q = mail()
+    r = call('tpfind', r0=0)
+    check(r[:2] == [0x1000, 2] and not m.pi_on, 'TPFIND knows the PicoPEB\'s ROM by its recvmsg, its sendmsg and the trigger at sendmsg + >20: R1 = 2 (%s); the card off' % r[:2])
+    res = []
+    for which, off in ((0x10, 6), (0x12, 4), (0x12, 0x26)):
+        Q = mail(); a = int.from_bytes(m.pirom_msg[which:which + 2], 'big') - 0x4000 + off
+        m.pirom_msg[a] ^= 0x01; res.append(call('tpfind', r0=0)[:2])
+    Q = mail(); m.pirom_msg[0x12:0x14] = (0x4111).to_bytes(2, 'big'); res.append(call('tpfind', r0=0)[:2])
+    check(all(x == [0x1000, 1] for x in res), 'one word of the twelve changed (in recvmsg, in sendmsg, in the trigger), or an odd sendmsg: R1 = 1, the ROM\'s routines: %s' % res)
+    bad = []
+    for msg, reply in ((b'', b''), (b'\x20', b'\x01\x02\x08'), (bytes(range(256)) * 2, bytes(300)), (bytes(4092), b'\x07')):
+        Q = mail()
+        for i, b in enumerate(msg):
+            m.wb(B + i, b)
+        m.pi_replies.append(reply)
+        r = call('tpsend', r0=0x1002, r1=B, r2=len(msg), r3=1000)
+        for i in range(len(reply) + 4):
+            m.wb(B + 5000 + i, 0xEE)
+        r2 = call('tprecv', r0=0x1002, r1=B + 5000, r2=len(reply), r3=1000)
+        got = bytes(m.rb(B + 5000 + i) for i in range(len(reply) + 4))
+        if not (r[0] == 0 and m.pi_sent == [msg] and r2[:2] == [0, len(reply)] and got == reply + b'\xEE' * 4 and not Q.errors and not m.pi_on and Q.triggers == 1):
+            bad.append((len(msg), r[:2], r2[:2], Q.errors[:2]))
+    check(not bad, 'on a PicoPEB, TPSEND puts the length and 0, 1, 512 and 4,092 bytes in its buffer and writes >E400 once; the Pico gets each whole; TPRECV reads the answer (0, 3, 300, 1 bytes) and nothing after it; the card off: %s' % bad)
+    Q = mail(); m.pi_replies.append(bytes(range(1, 11)))
+    call('tpsend', r0=0x1002, r1=B, r2=1, r3=1000)
+    for i in range(8):
+        m.wb(B + 5000 + i, 0xEE)
+    r = call('tprecv', r0=0x1002, r1=B + 5000, r2=3, r3=1000)
+    got = [m.rb(B + 5000 + i) for i in range(5)]
+    r2 = call('tprecv', r0=0x1002, r1=B + 5000, r2=0, r3=1000)
+    check(r[:2] == [2, 3] and got == [1, 2, 3, 0xEE, 0xEE] and r2[:2] == [2, 0], 'an answer longer than the buffer (10 bytes for 3, for 0): R0 = 2, R1 = what was kept, nothing written past it (%s %s)' % (r[:2], got))
+    Q = mail()
+    r = call('tpsend', r0=0x1002, r1=B, r2=4093, r3=1000)
+    check(r[0] == 2 and Q.triggers == 0 and m.pi_sent == [], 'a message of 4,093 bytes: R0 = 2, nothing put in the buffer, no >E400')
+    Q = mail(); Q.ram[2:4] = (5000).to_bytes(2, 'big')
+    r = call('tprecv', r0=0x1002, r1=B + 5000, r2=8000, r3=1000)
+    check(r[:2] == [0, 4092], 'a length word over 4,092 in the buffer: no more than the buffer holds is read (R1 = %d)' % r[1])
+    res = []
+    for n in (1, 2, 5, 50):
+        Q = mail(dead=True)
+        r = call('tpsend', r0=0x1002, r1=B, r2=3, r3=n)
+        r2 = call('tprecv', r0=0x1002, r1=B + 5000, r2=3, r3=n)
+        r3 = call('tpsend', r0=0x1002, r1=B, r2=3, r3=n)
+        res.append((r[0], r2[:2], r3[0], Q.triggers, Q.errors, m.pi_on))
+    check(all(x == (1, [1, 0], 1, 1, [], False) for x in res), 'a Pico that never answers: TPSEND gives R0 = 1; TPRECV and the next TPSEND wait for the first message and give R0 = 1 without touching the buffer; the card off: %s' % res[:2])
+    Q = mail(delay=3000); m.pi_replies.extend([b'\x01', b'\x02'])
+    r = call('tpsend', r0=0x1002, r1=B, r2=1, r3=20)
+    r2 = call('tpsend', r0=0x1002, r1=B, r2=2, r3=0)
+    r3 = call('tprecv', r0=0x1002, r1=B + 5000, r2=3, r3=0)
+    check(r[0] == 1 and r2[0] == 0 and r3[:2] == [0, 1] and m.rb(B + 5000) == 2 and len(m.pi_sent) == 2 and not Q.errors,
+          'a slow Pico: TPSEND gives up (R0 = 1); the next one waits until the first is answered before it writes the buffer, and its own answer is read: %s %s %s' % (r[0], r2[0], r3[:2]))
+    r = call('tpsend', r0=0x1001, r1=B, r2=1, r3=20)
+    r2 = call('tprecv', r0=0x1003, r1=B, r2=1, r3=20)
+    check(r[:2] == [3, 0] and r2[:2] == [3, 0] and not m.pi_on, 'R0\'s low byte neither 0 nor 2: R0 = 3, nothing done')
+    keep = []
+    for name, kw in (('tpsend', dict(r1=B, r2=3)), ('tprecv', dict(r1=B, r2=3))):
+        for dead in (False, True):
+            Q = mail(dead=dead); m.pi_replies.append(b'\x01\x02\x03\x04')
+            if name == 'tprecv' and dead:
+                Q.ram[0:2] = b'\xE4\x00'
+            r = call(name, r0=0x1002, r3=100, r4=0x4444, r5=0x5555, r6=0x6666, r10=0x3E00, r13=0x1313, r14=0x1414, r15=0x1515, **kw)
+            keep.append(r[3] == 100 and r[4:7] == [0x4444, 0x5555, 0x6666] and r[10] == 0x3E00 and r[13:16] == [0x1313, 0x1414, 0x1515])
+    check(all(keep), 'on a PicoPEB too, TPSEND and TPRECV keep R3-R6, R10 and up: %s' % keep)
+    m.pi_ports = None; m.pirom_msg[:] = rom0
+
+
+def plaything():
+    """lib/plaything.a99 (1.46.0, experimental) against a MODEL of the PicoPEB's PlayThing card and the Pico's side of its byte channel
+    (tools/plaything.py, from the HDX DSR's source, hdx232-p01.a99): a model of that reading, not of the card.  PTFIND finds the card's
+    ROM; PTSEND and PTRECV move bytes one at a time through the flag at >5FFC and the byte at >5FFE as the HDX DSR does, give up after
+    exactly the looks allowed and withdraw the request, and leave the card off."""
+    import asmharness, plaything as ptm
+    c = build('tests/apps/pttest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'pttest', 'kernel.equ'))
+    syms.update(asmharness.symbols(os.path.join(ROOT, 'build', 'pttest', 'pt.equ')))
+    m = sim9900.Machine(c)
+    m.presses, m.toggles, end = sim9900.schedule([])
+    cpu = sim9900.CPU(m)
+    cpu.pc = m.rw(m.rw(0x6006) + 2)
+    while m.insns < 100 * sim9900.VSYNC_INSNS:
+        cpu.step()
+    n = 0
+    while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+        cpu.step(); n += 1
+    call = lambda name, **r: asmharness.call(m, cpu, syms[name], {int(k[1:]): v & 0xFFFF for k, v in r.items()})
+    B = syms['appram']
+    def card(**kw):
+        m.cards.clear()
+        return ptm.PlayThing(**kw).attach(m)
+
+    r = call('ptfind', r0=0)
+    check(r[0] == 0, 'PTFIND with no PlayThing card: R0 = 0')
+    T = card()
+    r = call('ptfind', r0=0)
+    r2 = call('ptfind', r0=0x1D00)
+    T2 = card(header=False)
+    r3 = call('ptfind', r0=0)
+    T3 = card(cru_base=0x1500)
+    r4 = call('ptfind', r0=0x1500)
+    check(r[0] == 0x1D00 and r2[0] == 0x1D00 and r3[0] == 0 and r4[0] == 0x1500 and not any(c.on for c in m.cards),
+          'PTFIND: the card at >1D00 (R0 = 0 means there), none where its ROM has no >AA, one at a CRU base given; the card off: %s' % [hex(x[0]) for x in (r, r2, r3, r4)])
+
+    for msg in (b'', b'A', bytes(range(256))):
+        T = card()
+        for i, b in enumerate(msg):
+            m.wb(B + i, b)
+        r = call('ptsend', r0=0x1D00, r1=B, r2=len(msg), r3=1000)
+        check(r[:2] == [0, len(msg)] and bytes(T.sent) == msg and not T.errors and not T.on and T.withdrawn == 0,
+              'PTSEND sends %d bytes one at a time (the byte at >5FFE, then >FFFF at >5FFC, then a wait for the flag to drop): R0 = 0, R1 = %d; the card off' % (len(msg), r[1]))
+    T = card(); T.incoming.extend(b'HELLO, PICO')
+    for i in range(16):
+        m.wb(B + 100 + i, 0xEE)
+    r = call('ptrecv', r0=0x1D00, r1=B + 100, r2=5, r3=1000)
+    got = bytes(m.rb(B + 100 + i) for i in range(7))
+    r2 = call('ptrecv', r0=0x1D00, r1=B + 100, r2=40, r3=200)
+    got2 = bytes(m.rb(B + 100 + i) for i in range(8))
+    check(r[:2] == [0, 5] and got == b'HELLO\xEE\xEE' and r2[:2] == [1, 6] and got2 == b', PICO\xEE\xEE' and T.withdrawn == 1 and not T.on,
+          'PTRECV: 5 asked for and 5 there: R0 = 0, R1 = 5, nothing past them; 40 asked for and 6 there: R0 = 1, R1 = 6, the request withdrawn (>0000 at >5FFC): %s %s %r %r' % (r[:2], r2[:2], got, got2))
+    res = []
+    for n_ in (1, 2, 5, 50):
+        T = card(dead=True)
+        polls = []
+        orig = T.read
+        T.read = lambda a, o=orig: (polls.append(a) if a == 0x5FFC else None, o(a))[1]
+        r = call('ptsend', r0=0x1D00, r1=B, r2=3, r3=n_)
+        p1 = len(polls)
+        r2 = call('ptrecv', r0=0x1D00, r1=B, r2=3, r3=n_)
+        res.append((r[:2], r2[:2], p1, len(polls) - p1, T.withdrawn, T.flag >> 8, T.on))
+    check(all(x == ([1, 0], [1, 0], n, n, 2, 0, False) for x, n in zip(res, (1, 2, 5, 50))),
+          'nothing behind the card (PLAYT=1): PTSEND and PTRECV give R0 = 1, R1 = 0 after exactly the looks allowed (1, 2, 5, 50), the flag cleared, the card off: %s' % res[:2])
+    T = card(delay=200000)
+    T.incoming.extend(b'Z')
+    r = call('ptrecv', r0=0x1D00, r1=B, r2=1, r3=0)
+    check(r[:2] == [0, 1] and m.rb(B) == ord('Z'), 'a limit of 0 waits as long as it takes (a byte after 200,000 instructions): R0 = 0')
+    T = card(); m.wb(B, 1); m.wb(B + 1, 2)
+    T.dead = True
+    r = call('ptsend', r0=0x1D00, r1=B, r2=2, r3=30)
+    T.dead = False
+    r2 = call('ptsend', r0=0x1D00, r1=B, r2=2, r3=1000)
+    check(r[:2] == [1, 0] and r2[:2] == [0, 2] and bytes(T.sent) == b'\x01\x02' and not T.errors, 'after a withdrawn byte the next PTSEND goes through whole: %s %s' % (r[:2], bytes(T.sent)))
+    keep = []
+    for name in ('ptsend', 'ptrecv'):
+        for dead in (False, True):
+            T = card(dead=dead); T.incoming.extend(b'abc')
+            r = call(name, r0=0x1D00, r1=B, r2=3, r3=100, r5=0x5555, r6=0x6666, r9=0x9999, r10=0x3E00, r13=0x1313, r14=0x1414, r15=0x1515)
+            keep.append(r[3] == 100 and r[5:7] == [0x5555, 0x6666] and r[9] == 0x9999 and r[10] == 0x3E00 and r[13:16] == [0x1313, 0x1414, 0x1515])
+    check(all(keep), 'PTSEND and PTRECV keep R3, R5, R6 and R9 and up, whether the Pico answers or not: %s' % keep)
+    m.cards.clear()
+
+
+def clock():
+    """CLKGET (1.46.0): PI.CLOCK when there is one, else CLOCK (the PicoPEB's, a clock card's); DTORD chooses dd/mm/yy; a record of
+    16 characters (no seconds) is read and a shorter one refused.  Against the simulator's stand-in devices, not a TIPI, a PicoPEB or a card."""
+    import asmharness
+    c = build('tests/apps/tptest')
+    syms = asmharness.symbols(os.path.join(ROOT, 'build', 'tptest', 'kernel.equ'))
+    def run(pi=None, clk=None, order=0):
+        m = sim9900.Machine(c)
+        m.pi_clock = pi; m.clock_rec = clk
+        m.presses, m.toggles, end = sim9900.schedule([])
+        cpu = sim9900.CPU(m)
+        cpu.pc = m.rw(m.rw(0x6006) + 2)
+        while m.insns < 100 * sim9900.VSYNC_INSNS:
+            cpu.step()
+        n = 0
+        while not (0xA000 <= cpu.pc < 0xE000 and cpu.wp == 0x8300) and n < 200000:
+            cpu.step(); n += 1
+        m.ww(syms['dtord'], order)
+        for i in range(7):
+            m.ww(0x20C0 + 2 * i, 0x5A5A)
+        r = asmharness.call(m, cpu, syms['clkget'], {})
+        return r[0], [m.rw(0x20C0 + 2 * i) for i in range(7)], m.clock_opens, m
+    r = run(pi='3,10/29/26,14:05:09', clk='1,01/02/03,04:05:06')
+    check(r[:3] == (0, [3, 10, 29, 26, 14, 5, 9], ['PI.CLOCK']), 'PI.CLOCK there: it is read, CLOCK never opened: %s' % (r[:3],))
+    r = run(clk='5,12/31/26,23:59:58')
+    check(r[:3] == (0, [5, 12, 31, 26, 23, 59, 58], ['PI.CLOCK', 'CLOCK']), 'no PI.CLOCK: CLOCK is read (the PicoPEB\'s or a clock card\'s): %s' % (r[:3],))
+    r = run()
+    check(r[0] != 0 and r[1] == [0] * 7 and r[2] == ['PI.CLOCK', 'CLOCK'], 'neither: CLOCK\'s error (%d), the words 0' % r[0])
+    a = run(clk='2,05/07/26,08:09:10')
+    b = run(clk='2,05/07/26,08:09:10', order=1)
+    d = run(pi='2,29/10/26,08:09', order=1)
+    check(a[1][1:3] == [5, 7] and b[1][1:3] == [7, 5] and d[0] == 0 and d[1] == [2, 10, 29, 26, 8, 9, 0],
+          'DTORD: 0 reads mm/dd/yy, not 0 reads dd/mm/yy (a PicoPEB with TMFT=1); DTMON and DTDAY are month and day either way: %s %s %s' % (a[1], b[1], d[1]))
+    bad = [run(clk=x)[:2] for x in ('2,05/07/26,08:0', '', '2')]
+    check(all(x == (1, [0] * 7) for x in bad), 'a record too short (15, 0 and 1 characters): R0 = 1, the words 0: %s' % bad)
 
 def sermouse():
     """lib/sermouse.a99 against a MODEL of a TMS9902 with a Microsoft serial mouse on it (tools/sermodel.py, from F18PAINT's tests): a model
@@ -5355,8 +5596,147 @@ def v9938():
     check(bool(at) and any(pw[k:k + 16] == std for k in range(len(pw))),
           'a quit puts the V9938 back (V99OFF): R#8 sprites on, R#10 R#11 R#14-R#19 R#23 0, R#9 192 lines, the 9918A\'s colours')
 
-GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('bitmap', bitmap), ('inflate', inflate), ('tipimouse', tipimouse), ('tipimsg', tipimsg), ('sermouse', sermouse), ('pio', pio), ('powerup', powerup), ('vshow', vshow), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
-          ('files', files), ('browser', browser), ('modes', modes), ('modesquit', modes_quit), ('music', music), ('rom', rom), ('realdsr', realdsr), ('v9938', v9938)]
+def tms9918():
+    """A kernel for the stock 9918A (app.json "video": "tms9918a"; kernel/video9918.a99, symbol TMS9918, COLS 40, ROWS 24): it needs no check
+    and boots on any video chip in Text 40; Text 80 and 30 rows become Text 40 with 24 and VMODE says so; Graphics I, Graphics II and
+    Multicolor are set as the chip's manual has them; every call written for the F18A (the unlock, F18PAL, VREG above VR7, VDPWR with a
+    register above VR7, the lock) leaves VR0-VR7 alone; the 16 roles of each colour scheme become the nearest of the chip's 15 colours
+    (ROLCLR, VR7, Graphics I's colour table); one source builds for both chips (editions) and lays itself out by COLS and ROWS."""
+    STD = [0x000, 0x2C3, 0x5D6, 0x54F, 0x76F, 0xD54, 0x4EF, 0xF54, 0xF76, 0xDC3, 0xED6, 0x2B2, 0xC5C, 0xCCC, 0xFFF]   # colours 1-15 (the 9918A's, as the F18A's power-up palette)
+    def nearest(w):
+        r, g, b = (w >> 8) & 15, (w >> 4) & 15, w & 15
+        best, bd = 1, 1 << 30
+        for n, q in enumerate(STD, 1):
+            d = (r - (q >> 8)) ** 2 + (g - ((q >> 4) & 15)) ** 2 + (b - (q & 15)) ** 2
+            if d < bd: best, bd = n, d
+        return best
+    def edition(ed, *more):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'tests/apps/tms9918')] + (['--edition', ed] if ed else []) + list(more), capture_output=True, text=True)
+        if r.returncode: sys.exit(r.stdout + r.stderr)
+        return open(glob.glob(os.path.join(ROOT, 'build', 'tms9918' + ('-' + ed if ed else ''), '*8.bin'))[0], 'rb').read()
+    c = edition('tms9918a')
+    db = open(os.path.join(ROOT, 'build', 'tms9918-tms9918a', 'databank.bin'), 'rb').read()
+    schemes = [[(db[2048 + n * 32 + 2 * i] << 8) | db[2049 + n * 32 + 2 * i] for i in range(16)] for n in range(5)]
+    m, cpu, halt = sim9900.run(c, frames=120, f18a=False)
+    ln = lines(m)
+    check(halt is None and m.rw(0x8348) == 0 and m.rw(0x20EC) == 40 and m.rw(0x20EE) == 24 and m.rw(0x20E8) == 1,
+          'boots on a stock 9918A with no check: F18FLG 0, Text 40, 24 rows')
+    v = m.vregs
+    check(v[:7] == [0, 0xF0, 0, 0x28, 3, 0x28, 6] and len(ln) == 24 and ln[1].startswith('  TEXT 40 ON A 9918A') and ln[23].startswith('LAST ROW'),
+          'VR0-VR6 as Text 40 has them, the banner on row 1 and the last line on row 23 (ROWS 24) (%s)' % ' '.join('%02X' % x for x in v[:8]))
+    check(not getattr(m, 'stray_regs', []) and m.palette == {} and not m.unlocked,
+          'not one write to a register above VR7, no palette write, no unlock sequence')
+    want = [nearest(w) for w in schemes[0]]
+    got = [m.rb(0x2020 + i) for i in range(16)]
+    check(got == want and v[7] == (want[2] << 4) | want[1] and m.rb(0x2034) == v[7],
+          'scheme 0: each role is the nearest 9918A colour (the same as an independent search), VR7 = text colour, page colour (%02X)' % v[7])
+    for n in (1, 2, 3, 4):
+        m, cpu, halt = sim9900.run(c, keys=str(n + 1), frames=150, f18a=False)
+        want = [nearest(w) for w in schemes[n]]
+        fg, bg = want[2], want[1]
+        if fg == bg: fg = 15 if bg != 15 else 1
+        check([m.rb(0x2020 + i) for i in range(16)][:2] == want[:2] and m.vregs[7] == (fg << 4) | bg and m.vregs[:7] == [0, 0xF0, 0, 0x28, 3, 0x28, 6],
+              'SETSCH %d: the roles and VR7 follow (%02X), the other registers stay' % (n, m.vregs[7]))
+    m, cpu, halt = sim9900.run(c, keys='R', frames=150, f18a=False)
+    want = [nearest(w) for w in schemes[0]]
+    check([m.rb(0x2310 + i) for i in range(16)] == want, 'ROLCLR returns each role\'s colour')
+    m, cpu, halt = sim9900.run(c, keys='G', frames=150, f18a=False)
+    v = m.vregs
+    check(v[:8] == [0, 0xE2, 0, 0x27, 3, 0x28, 6, 0xE4] and m.rw(0x20E8) == 2 and m.rw(0x20EC) == 32 and bytes(m.vram[0x9C0:0x9E0]) == bytes([0xE4]) * 32,
+          'Graphics I with 16 x 16 sprites: VR1 E2, colour table >09C0 = text and page colours, 32 columns (%s)' % ' '.join('%02X' % x for x in v[:8]))
+    check(list(m.vram[0x1400:0x1405]) == [50, 40, 0, want[15], 0xD0] and bytes(m.vram[0x3000:0x3020]) == b'\xff' * 32,
+          'a sprite in the accent role\'s colour and the list ended (Y >D0)')
+    m, cpu, halt = sim9900.run(c, keys='H', frames=150, f18a=False)
+    v = m.vregs
+    check(v[:7] == [2, 0xE0, 6, 0xFF, 3, 0x38, 7] and set(m.vram[0x2000:0x3800]) == {0xE4} and set(m.vram[0x0000:0x1800]) == {0} and
+          list(m.vram[0x1800:0x1800 + 768]) == [i & 255 for i in range(768)] and m.vram[0x1C00] == 0xD0,
+          'Graphics II: the standard map (patterns >0000, names >1800, sprites >1C00, colours >2000), colours text on page, names 0-255 three times')
+    m, cpu, halt = sim9900.run(c, keys='M', frames=150, f18a=False)
+    check(m.vregs[:7] == [0, 0xE8, 0, 0, 3, 0x28, 6] and m.rw(0x20EC) == 32, 'Multicolor: VR1 E8')
+    m, cpu, halt = sim9900.run(c, keys='T', frames=150, f18a=False)
+    ln = lines(m)
+    check(m.rw(0x2300) == 1 and m.rw(0x2302) == 0x40 and m.rw(0x20EC) == 40 and len(ln) == 24 and ln[23].startswith('LAST ROW'),
+          'Text 80 with 30 rows, position attributes and enhanced colour: VMODE answers Text 40 (R0 = 1) with the sprite option only (R1 = >40)')
+    m, cpu, halt = sim9900.run(c, keys='P', frames=150, f18a=False)
+    check(any('F18A CALLS SURVIVED' in l for l in lines(m)) and m.vregs[:8] == [0, 0xF0, 0, 0x28, 3, 0x28, 6, 0xE4] and
+          not getattr(m, 'stray_regs', []) and m.palette == {} and not m.unlocked,
+          'F18UNL, F18PAL, VREG on VR49 and VR31, VDPWR on VR31, VR57 twice, VR50 and VR14, F18OFF: VR0-VR7 as they were, nothing reached the chip')
+    m, cpu, halt = sim9900.run(c, keys='V', frames=150, f18a=False)
+    ln = lines(m)
+    check(ln[3] == ln[1] and ln[1].startswith('  TEXT 40'), 'VSHIFT moves a row by the CPU (no DMA)')
+    # the same cartridge on an F18A in its power-up state: it is a 9918A with more
+    m, cpu, halt = sim9900.run(c, frames=120)
+    check(halt is None and not m.unlocked and m.palette == {} and lines(m)[1].startswith('  TEXT 40 ON A 9918A') and lines(m)[23].startswith('LAST ROW'),
+          'the same cartridge runs on an F18A in its power-up state (never unlocked, no palette written)')
+    # one source tree, two editions
+    c18 = edition(None)
+    m, cpu, halt = sim9900.run(c18, frames=150)
+    ln = lines(m)
+    check(halt is None and m.rw(0x8348) == 1 and len(ln) == 30 and ln[1].startswith('  TEXT 40 ON A 9918A') and ln[29].startswith('LAST ROW') and m.vregs[0] == 4,
+          'the F18A edition of the same source: Text 80, 30 rows, the last line on row 29 (ROWS 30)')
+    m, cpu, halt = sim9900.run(c18, keys='R', frames=150)
+    check([m.rb(0x2310 + i) for i in range(16)] == list(range(16)), 'ROLCLR in an F18A kernel: a role is its palette entry')
+    m, cpu, halt = sim9900.run(c18, frames=150, f18a=False)
+    ln = lines(m)
+    check(any('NEEDS AN F18A' in l for l in ln) and any('PRESS FCTN = TO RETURN' in l for l in ln) and len(ln) == 24 and halt is None,
+          'the F18A edition on a stock 9918A: the refusal screen in Text 40, naming the app, with the way back to the title')
+    # the disk start, on a stock 9918A: the loader asks nothing of the chip (the flags its clear took are not asked for again)
+    if os.environ.get('TIFDC_ROM') and os.path.exists(os.environ['TIFDC_ROM']):
+        import tempfile, ea5 as ea, tifdc
+        d = tempfile.mkdtemp()
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'tests/apps/tms9918'), '--edition', 'tms9918a', '--out', d, '--disk', '--geometry', 'sssd'], capture_output=True, text=True)
+        dsk = [f for f in os.listdir(d) if f.endswith('.dsk')]
+        check(r.returncode == 0 and dsk, '`skbuild --disk` writes a disk for the TMS9918A kernel: %s' % [l for l in r.stdout.split('\n') if 'bank files' in l][:1])
+        img = bytearray(open(os.path.join(d, dsk[0]), 'rb').read())
+        m = sim9900.Machine(bytes(8192), f18a=False)
+        m.tifdc = tifdc.TIFDC(image=img)
+        m.presses, m.toggles, end = sim9900.schedule([])
+        cpu = sim9900.CPU(m)
+        cpu.pc, cpu.wp, cpu.limi = ea.load(m, img, os.path.splitext(dsk[0])[0].upper()), 0x83E0, 0
+        shown = False
+        for chunk in range(150):
+            for i in range(100000):
+                cpu.step()
+            if any('TEXT 40 ON A 9918A' in l for l in sim9900.screen(m).split('\n')[:3]):
+                shown = True
+                break
+        check(shown and m.rw(0x8348) == 0 and not getattr(m, 'stray_regs', []),
+              'started from disk on a stock 9918A: the application\'s screen is up (Text 40), no register above VR7 written')
+    else:
+        print('  (disk start skipped: the disk controller ROM is needed: TIFDC_ROM)')
+    # one cartridge for both: the loader asks the chip and takes the bank set that suits it (skbuild --dual)
+    import tempfile
+    dd = tempfile.mkdtemp()
+    r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'tests/apps/tms9918'), '--dual', 'tms9918a', '--out', dd], capture_output=True, text=True)
+    check(r.returncode == 0 and 'the 9918A edition "tms9918a" follows' in r.stdout, '`skbuild --dual tms9918a`: %s' % [l for l in r.stdout.split('\n') if l.startswith('dual:')][:1])
+    cd = open(glob.glob(os.path.join(dd, '*8.bin'))[0], 'rb').read()
+    check(len(cd) == 8 * 8192 and len(c18) == 4 * 8192, 'the dual cartridge is 8 banks (the F18A set 4, the second kernel and module, the data bank shared): %d against %d' % (len(cd) // 8192, len(c18) // 8192))
+    m, cpu, halt = sim9900.run(cd, frames=150)
+    ln = lines(m)
+    check(halt is None and m.rw(0x8348) == 1 and m.rw(0x8342) == 0x19 and len(ln) == 30 and ln[29].startswith('LAST ROW') and m.unlocked,
+          'dual, on an F18A: the F18A kernel and modules (80 x 30, version read)')
+    m, cpu, halt = sim9900.run(cd, frames=150, setup=lambda m: setattr(m, 'pico', True))
+    check(halt is None and m.rw(0x8348) == 1 and m.rw(0x20AA) == 1 and len(lines(m)) == 30, 'dual, on a PICO9918: the F18A set as well (VDPPIC 1)')
+    m, cpu, halt = sim9900.run(cd, frames=150, f18a=False)
+    ln = lines(m)
+    check(halt is None and m.rw(0x8348) == 0 and m.rw(0x8342) == 0 and len(ln) == 24 and ln[23].startswith('LAST ROW') and m.vregs[:8] == [0, 0xF0, 0, 0x28, 3, 0x28, 6, 0xE4],
+          'dual, on a stock 9918A: no refusal; the 9918A kernel and modules (Text 40, 24 rows, F18FLG 0, F18VER 0)')
+    check({r for r, _ in getattr(m, 'stray_regs', [])} <= {15, 57} and not any(w[0] > 7 for w in m.regwrites[-6:]),
+          'the only writes that reached a register above VR7 are the loader\'s two probes (VR15 and VR57); the kernel wrote none')
+    m, cpu, halt = sim9900.run(cd, keys='G', frames=250, f18a=False)
+    check(m.vregs[:4] == [0, 0xE2, 0, 0x27] and m.rb(0x2300 + 0) == m.rb(0x2300), 'dual, on a stock 9918A: a mode key works (Graphics I)')
+    m, cpu, halt = sim9900.run(cd, frames=120, f18a=False, pages=32)
+    check(any('WITH 512K' in l for l in lines(m)), 'dual: a card that is too small is still refused first')
+    r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'tests/apps/tms9918'), '--dual', 'tms9918a', '--disk', '--out', dd], capture_output=True, text=True)
+    check(r.returncode != 0 and '--dual' in r.stderr + r.stdout, '--dual with --disk is refused: a disk has one bank set per build')
+    r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'skbuild.py'), os.path.join(ROOT, 'tests/apps/tms9918'), '--edition', 'tms9918a', '--dual', 'tms9918a', '--out', dd], capture_output=True, text=True)
+    check(r.returncode != 0 and 'F18A' in r.stderr + r.stdout, '--dual from a 9918A build is refused: the build that asks the chip is the F18A\'s')
+    k18 = os.path.getsize(os.path.join(ROOT, 'build', 'tms9918', 'kernel.bin'))
+    k99 = os.path.getsize(os.path.join(ROOT, 'build', 'tms9918-tms9918a', 'kernel.bin'))
+    check(k99 < k18 - 400, 'the TMS9918A kernel is smaller than the F18A\'s (%d against %d bytes)' % (k99, k18))
+
+GROUPS = [('sources', sources), ('dbg', dbg), ('sams16', sams16), ('tipi', tipi), ('hfdccru', hfdccru), ('linein', linein), ('resident', resident), ('poolmax', poolmax), ('trim', trim), ('textonly', textonly), ('fastmap', fastmap), ('fileprog', fileprog), ('poolscan', poolscan), ('slotd', slotd), ('common', common), ('cycles', cycles), ('ea5', ea5), ('diskboot', diskboot), ('prun', prun), ('arcode', arcode), ('txm', txm), ('exprcheck', exprcheck), ('sfx', sfx), ('pic', pic), ('ea5run', ea5run), ('modprog', modprog), ('motion', motion), ('float', float), ('fixed', fixed), ('pixel', pixel), ('bitmap', bitmap), ('inflate', inflate), ('tipimouse', tipimouse), ('tipimsg', tipimsg), ('plaything', plaything), ('clock', clock), ('sermouse', sermouse), ('pio', pio), ('powerup', powerup), ('vshow', vshow), ('scroll', scroll), ('sktiles', sktiles), ('progress', progress), ('obj2ea5', obj2ea5), ('gpuws', gpuws), ('js99er', js99er), ('jsgeneric', jsgeneric), ('fplayout', fplayout), ('framehook', framehook), ('brkflag', brkflag), ('editorapp', editorapp), ('sourcesdisk', sourcesdisk), ('jumpcheck', jumpcheck), ('fileapi', fileapi), ('dsdd', dsdd), ('dsddworkbench', dsddworkbench), ('editorpages', editorpages), ('reversi', reversi), ('reversiti', reversiti), ('joystick', joystick), ('files2', files2), ('native', native), ('nativemods', nativemods), ('nativedisk', nativedisk), ('tiprograms', tiprograms), ('workbench', workbench), ('workbenchfull', workbenchfull), ('boot', boot), ('refusal', refusal), ('sams4m', sams4m), ('ram', ram), ('keys', keys), ('quit', quit_), ('modules', modules),
+          ('files', files), ('browser', browser), ('modes', modes), ('modesquit', modes_quit), ('music', music), ('rom', rom), ('realdsr', realdsr), ('v9938', v9938), ('tms9918', tms9918)]
 
 if __name__ == '__main__':
     want = sys.argv[1:] or [g for g, _ in GROUPS]

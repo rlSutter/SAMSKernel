@@ -38,7 +38,7 @@ quit to the TI title by the console's own reset (BLWP @>0000), as FCTN-QUIT does
 
 ### `VDPWR`
 
-write a VDP register. R0 = >RRDD  where RR = >80 | register number, DD = data
+write a VDP register. R0 = >RRDD  where RR = >80 | register number, DD = data A kernel for a stock 9918A (app.json "video": "tms9918a") ignores a write to register 8 or above: the chip decodes only the low three bits of the number, so the F18A's palette, scroll, bitmap-layer and unlock writes would land on registers 0-7 and wreck the screen.  Dropped here, they are harmless.
 
 ### `VSHOW`
 
@@ -92,7 +92,7 @@ load palette entries. R0 = first palette index (0-63), R1 = table of words >0RGB
 
 ### `F18OFF`
 
-put back every F18A register the kernel (VMODE, VREG) can change, as at power-up, before the console's reset (which sets only VR0-VR7): no 30 rows, no enhanced colour, no position attributes, no second tile layer, no bitmap layer, no scroll, the stop-sprite register at its default, status register 0, and the sixteen standard colours.  Lantern learned this the hard way: the TI title is wrong otherwise.  Last, the F18A is LOCKED again (one write to VR57 while it is unlocked locks it), as at power-up: the console's reset does not lock it, and a program after us that expects a 9918A (or unlocks without asking first) would otherwise find it unlocked (Glasswork's TI-99/4A edition had to lock it itself).  F18UNL asks before it unlocks, so the kernel's own programs are not affected.
+put back every F18A register the kernel (VMODE, VREG) can change, as at power-up, before the console's reset (which sets only VR0-VR7): no 30 rows, no enhanced colour, no position attributes, no second tile layer, no bitmap layer, no scroll, the stop-sprite register at its default, status register 0, and the sixteen standard colours.  Lantern learned this the hard way: the TI title is wrong otherwise.  Last, the F18A is LOCKED again (one write to VR57 while it is unlocked locks it), as at power-up: the console's reset does not lock it, and a program after us that expects a 9918A (or unlocks without asking first) would otherwise find it unlocked (Glasswork's TI-99/4A edition had to lock it itself).  F18UNL asks before it unlocks, so the kernel's own programs are not affected.  A PICO9918 (VDPPIC) takes a write to VR57 as a step of the unlock sequence and never locks on it (its source, vrEmuTms9918WriteRegValue): it is locked by VR50 = >C0 instead, which also resets its registers and puts back the palette of its own settings, as at its power-up (1.46.1; before, it stayed unlocked).  Not on an F18A: bit 6 of VR50 is its GPU's line trigger.
 
 ## F18A detection (f18det.a99, loader only)
 
@@ -199,6 +199,16 @@ the pages slot B holds now: R0 = the page in >E000, R1 = the page in >F000.  Sav
 ### `SETPB`
 
 put slot B back as it was: R0 = the page for >E000, R1 = the page for >F000 (what GETPB gave; the two pages need not be consecutive).  Uses R0-R4, R12.
+
+## The TMS9918A (video9918.a99, a kernel built with app.json "video": "tms9918a"; docs/TMS9918A.md)
+
+### `NEARC` *(internal)*
+
+the 9918A colour (1-15) nearest to the F18A palette word >0RGB in R0 (the least sum of squared differences of red, green and blue), in R0. The chip's colours are STDRGB (the F18A's own power-up palette, which is the 9918A's colours as a monitor shows them); transparent (0) is never chosen. A tie goes to the lower number.  A leaf.  Uses R0-R9.
+
+### `ROLCLR`
+
+the 9918A colour (0-15) of colour role R0 (0-15) under the current scheme, for the colour bytes a program writes itself (a tile's, a sprite's, a Graphics II row's).  Returns it in R0 (a word).  In a kernel for any other chip (F18A, V9938) the routine is a bare return: a role is a palette entry there, so R0 already is the number (give it 0-15), and the same source builds for both.  A leaf.  Uses R0.
 
 ## Text 80, colour schemes, the DMA row mover (video.a99)
 
@@ -458,7 +468,7 @@ R3 = the next word of the VRAM data being read
 
 ### `CLKGET`
 
-read TIPI's clock (the device PI.CLOCK, one record "w,mm/dd/yy,HH:MM:SS": the form of the Corcomp clock) into the words DTDOW DTMON DTDAY DTYEAR (two digits) DTHOUR DTMIN DTSEC (0 if the record has no seconds).  R0 = 0 if it worked; else the DSR's error (>FF: there is no such device, no TIPI) or 1 (a record too short), and the words are 0.  It uses file handle 2 for a moment and puts the selected handle back: do not call it while handle 2 holds an open file of yours.  It is slow on a real TIPI (it asks the Pi).  Uses R0-R9.
+read the clock: the device PI.CLOCK (TIPI's, and the PicoPEB's) or, if there is none, CLOCK (1.46.0: the PicoPEB's, a Corcomp or other clock card's); one record "w,mm/dd/yy,HH:MM:SS", the form of the Corcomp clock, into the words DTDOW DTMON DTDAY DTYEAR (two digits) DTHOUR DTMIN DTSEC (0 if the record has no seconds).  If DTORD is not 0 the record's date is read as dd/mm/yy (a PicoPEB set to TMFT=1); DTMON and DTDAY are the month and the day either way.  R0 = 0 if it worked; else CLOCK's DSR error (>FF: no such device either) or 1 (a record too short), and the words are 0.  The record's separators are not checked.  It uses file handle 2 for a moment and puts the selected handle back: do not call it while handle 2 holds an open file of yours. It is slow on a real TIPI (it asks the Pi).  Uses R0-R9.
 
 ### `CK2D` *(internal)*
 
@@ -714,19 +724,23 @@ the symbols of a block, with the codes built: literals are copied, a length and 
 
 ### `TPFIND`
 
-find a TIPI.  R0 = the CRU base to look from (>1000 to >1F00; 0 means >1000).  Looks in each card slot from there (not >1E00, the SAMS's) for a ROM with a valid header whose first device is named TIPI. R0 = its CRU base, or 0 if none.  R1 = 0 its recvmsg (the word at >4010) is the hardware build's code, so TPSEND and TPRECV may be used; 1 it is not (an emulator's build, an older or other ROM, or no valid word there): use the ROM's own routines.  The card is left off.  Uses R0-R3, R12.
+find a TIPI.  R0 = the CRU base to look from (>1000 to >1F00; 0 means >1000).  Looks in each card slot from there (not >1E00, the SAMS's) for a ROM with a valid header whose first device is named TIPI. R0 = its CRU base, or 0 if none.  R1 = 0 its recvmsg (the word at >4010) is the hardware build's code, so TPSEND and TPRECV may be used; 2 it is the PicoPEB's (1.46.0), so they may be used with R0 = the CRU base + 2; 1 it is neither (an emulator's build, an older or other ROM, or no valid word there): use the ROM's own routines.  The card is left off.  Uses R0-R3, R12.
 
 ### `TPSEND`
 
-send a message to the Pi.  R0 = the card's CRU base (TPFIND), R1 = the bytes, R2 = how many (0 to 32,767; 0 sends just the length), R3 = how many times to look for the Pi's answer at each step before giving up (0: as long as it takes, as the ROM's routine does).  R0 = 0 sent; 1 the Pi did not answer in time (the message is cut short).  R3 is kept.  Uses R0-R2, R7-R9, R12.
+send a message to the Pi.  R0 = the card's CRU base (TPFIND), plus 2 for a PicoPEB (TPFIND's R1 = 2), R1 = the bytes, R2 = how many (0 to 32,767, 4,092 on a PicoPEB; 0 sends just the length), R3 = how many times to look for the Pi's answer at each step before giving up (0: as long as it takes, as the ROM's routine does).  R0 = 0 sent; 1 the Pi did not answer in time (on a TIPI the message is cut short; on a PicoPEB it is whole in the buffer, and the Pico may still take it: the next TPSEND or TPRECV first waits for that); 2 too long for a PicoPEB (nothing sent); 3 R0's low byte is neither 0 nor 2 (nothing done).  R3 is kept. Uses R0-R2, R7-R9, R12.
 
 ### `TPRECV`
 
-receive a message from the Pi.  R0 = the card's CRU base, R1 = the buffer, R2 = the most bytes to keep there (0 to 32,767), R3 = the looks at each step (0: as long as it takes).  R0 = 0 received; 1 the Pi did not answer in time; 2 the message was longer than R2: its first R2 bytes are kept and the rest read and dropped (so the exchange ends in step).  R1 = the bytes kept.  Nothing is written past R2 bytes.  R3 is kept.  Uses R0-R2, R7-R9, R12, and a word of the stack (R10).
+receive a message from the Pi.  R0 = the card's CRU base (plus 2 for a PicoPEB), R1 = the buffer, R2 = the most bytes to keep there (0 to 32,767), R3 = the looks at each step (0: as long as it takes).  R0 = 0 received; 1 the Pi did not answer in time; 2 the message was longer than R2: its first R2 bytes are kept and the rest read and dropped (so the exchange ends in step); 3 R0's low byte is neither 0 nor 2.  R1 = the bytes kept.  Nothing is written past R2 bytes.  On a PicoPEB it reads the answer to the last TPSEND, waiting only while the Pico has not answered it.  R3 is kept.  Uses R0-R2, R7-R9, R12, and on a TIPI a word of the stack (R10).
 
 ### `TPX` *(internal)*
 
 one step: control value R7 out, then wait for the Pi to echo it, looking at most R3 times (0: no limit).  EQ: echoed, and R7 is the next value (bit >01 of its high byte flipped).  NE: no echo in time.  Uses R7, R8.
+
+### `TPPW` *(internal)*
+
+wait while the word at >5000 is >E400 (the PicoPEB has a message it has not answered), looking at most R3 times (0: no limit).  EQ: it is not.  NE: not in time.  Uses R8.
 
 ## Optional include: the TIPI mouse (lib/tipimouse.a99; COPY it into your module; not tried on a TIPI)
 
@@ -789,3 +803,21 @@ read the status lines.  R0 = the descriptor.  R1 = the bits TB reads, one each: 
 ### `PPCTL`
 
 set the output lines.  R0 = the descriptor, R1 = the levels, one bit each: >0001 the strobe (bit 2; PPOUT and PPIN drive it themselves), >0010 the spare output (bit 3), and with the enhanced flag >0002 auto linefeed (bit 10), >0004 initialise (bit 12), >0008 select printer (bit 13).  A line whose bit is 1 is set high, 0 low.  Uses R0-R6, R12.
+
+## Optional include: bytes over the PicoPEB's serial port or WiFi (lib/plaything.a99; COPY it into your module; experimental, not tried on a PicoPEB)
+
+### `PTFIND`
+
+is there a PlayThing card?  R0 = its CRU base (0 means >1D00, the PicoPEB's).  R0 = that CRU base if a card's ROM is there (>AA at >4000), or 0.  This cannot tell whether a serial port or WiFi is behind it (PLAYT=2 or 3) or nothing (PLAYT=1): only an answer can.  The card is left off.  Uses R0, R12.
+
+### `PTSEND`
+
+send bytes.  R0 = the card's CRU base (PTFIND), R1 = the bytes, R2 = how many (0 to 65,535), R3 = how many times to look for the Pico taking each byte before giving up (0: as long as it takes; 65,535 is about a second).  R0 = 0 all sent; 1 a byte was not taken in time (its request is withdrawn).  R1 = the bytes taken.  Uses R0-R2, R4, R7, R8, R12.
+
+### `PTRECV`
+
+receive bytes.  R0 = the card's CRU base, R1 = the buffer, R2 = how many to wait for (0 to 65,535), R3 = how many times to look for each byte before giving up (0: as long as it takes).  R0 = 0 all R2 received; 1 a byte did not come in time (the request is withdrawn).  R1 = the bytes received; nothing is written past them.  A short R3 with a large R2 takes whatever has come in.  Uses R0-R2, R4, R7, R8, R12.
+
+### `PTW` *(internal)*
+
+wait until the flag's high byte is 0, looking at most R3 times (0: no limit).  EQ: it is.  NE: not in time.  Uses R7, R8.

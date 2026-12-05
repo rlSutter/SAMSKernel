@@ -1,0 +1,15 @@
+{
+ "name": "TMS9918TEST",
+ "min_pages": 128,
+ "modules": [
+  {
+   "name": "main",
+   "source": "main.a99"
+  }
+ ],
+ "editions": {
+  "tms9918a": {
+   "video": "tms9918a"
+  }
+ }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """skbuild.py - build a SAMS Kernel application into a cartridge image.
 
-    python3 tools/skbuild.py APPDIR [--edition NAME] [--out DIR] [--disk [--geometry sssd|dsdd] [--disk-files FILE...]]
+    python3 tools/skbuild.py APPDIR [--edition NAME] [--dual EDITION] [--out DIR] [--disk [--geometry sssd|dsdd] [--disk-files FILE...]]
 
 APPDIR holds app.json and the application's sources.  The result is
 OUT/APPNAME8.bin (default OUT: build/APPDIR-name): a FinalGROM 99 "8"
@@ -14,9 +14,12 @@ app.json:
     "f18_text": ["NEEDS AN F18A VIDEO CARD FOR ITS", "80-COLUMN SCREEN AND COLOR."],
                                        optional: the two lines of the refusal screen shown without an F18A
                                        (1-40 characters each, centered; the default is the one shown)
-    "video": "f18a",                   optional: "f18a" (the default) or "v9938": a kernel for the Yamaha V9938 (an EVPC card,
+    "video": "f18a",                   optional: "f18a" (the default), "v9938": a kernel for the Yamaha V9938 (an EVPC card,
                                          the Mechatronic 80-column card) instead of the F18A, its modes in video99.a99 and
-                                         v9938.a99, and the symbol V9938 defined for every source (-D V9938): docs/V9938.md
+                                         v9938.a99, and the symbol V9938 defined for every source (-D V9938): docs/V9938.md;
+                                         or "tms9918a": a kernel for the stock chip (Text 40, Graphics I and II, Multicolor,
+                                         sprites; no palette, no 80 columns), its modes in video9918.a99, the symbol TMS9918
+                                         defined for every source (-D TMS9918) and COLS 40, ROWS 24: docs/TMS9918A.md
     "v9938_text": ["...", "..."],      optional ("video": "v9938"): the refusal screen's two lines without a V9938
     "v9938_pal": false,                optional ("video": "v9938"): true sets R#9's 50 Hz bit (a PAL monitor)
     "editions": {"v9938": {...}},      optional: other builds of the same program (--edition NAME): each a set of keys
@@ -58,6 +61,9 @@ app.json:
       {"file": "tune.skm", "from": "tune.mml", "loop": true}      music, compiled from a MIDI file or
     ]                                            a text score by tools/skmusic.py (then MUPLAY PD_TUNE)
   }
+
+--dual EDITION builds the program for the F18A and, from the app.json edition EDITION ("video": "tms9918a"), for the stock
+9918A, and puts both in one cartridge: the loader asks the chip and starts the kernel and modules that suit it (docs/TMS9918A.md).
 
 What the build does, in order: generates gen/font.a99 and gen/keytab.a99;
 writes build/.../appcfg.a99 (the application's numbers), appname.a99 and
@@ -192,8 +198,8 @@ def load_app(appdir, edition=None):
             die('app.json has no edition %r (it has: %s)' % (edition, ', '.join(sorted(eds)) or 'none'))
         app.update(eds[edition])
     app.setdefault('video', 'f18a')
-    if app['video'] not in ('f18a', 'v9938'):
-        die('"video" is "f18a" or "v9938"')
+    if app['video'] not in ('f18a', 'v9938', 'tms9918a'):
+        die('"video" is "f18a", "v9938" or "tms9918a"')
     name = app.get('name', '').upper()
     if not name or len(name) > 20:
         die('"name" is required, 20 characters at most')
@@ -336,7 +342,7 @@ def assign_pages(app):
     return pgfree
 
 
-def write_cfg(app, bdir, banks, pgfree):
+def write_cfg(app, bdir, banks, pgfree, dual=None):
     L = ['* appcfg.a99 - made by tools/skbuild.py from app.json; do not edit',
          'PGMIN  EQU  %d' % app['min_pages']]
     for m in app['modules']:
@@ -389,6 +395,14 @@ def write_cfg(app, bdir, banks, pgfree):
     for bank, page in banks:
         msg.append('       DATA %d,>%02X' % (bank, page))
     msg.append('       DATA 0')
+    if dual:
+        # --dual: the second bank set, for a console without an F18A (docs/TMS9918A.md): the kernel's bank select address and
+        # its own table of (bank, first page).  The loader reads them when no F18A answers.
+        msg += ['       EVEN', '* a --dual build: the TMS9918A kernel\'s bank select address, and its banks',
+                'KSEL2  EQU  >%04X' % (0x6000 + 2 * dual['kbank']), 'BANKTB2']
+        for bank, page in dual['banks']:
+            msg.append('       DATA %d,>%02X' % (bank, page))
+        msg.append('       DATA 0')
     msg += ['       EVEN', "* DKTMPL: the disk start's file name template (docs/DISKSTART.md): the name and /B; the device and two digits go either side",
             "DKTMPL STRI '%s/B'" % app['disk_name'], '       EVEN']
     open(os.path.join(bdir, 'appmsg.a99'), 'w').write('\n'.join(msg) + '\n')
@@ -533,7 +547,13 @@ def main():
     edition = args[args.index('--edition') + 1] if '--edition' in args else None
     app = load_app(appdir, edition)
     app['_dir'] = appdir
-    vdefs = ['V9938'] if app['video'] == 'v9938' else []
+    dual_ed = args[args.index('--dual') + 1] if '--dual' in args else None
+    if dual_ed:
+        if '--disk' in args:
+            die('--dual builds a cartridge: the disk start has no second bank set (build each edition with --disk)')
+        if app['video'] != 'f18a':
+            die('--dual: the build that asks the chip must be the F18A\'s ("video": "f18a"); the other edition is the 9918A\'s')
+    vdefs = {'v9938': ['V9938'], 'tms9918a': ['TMS9918']}.get(app['video'], [])
     app['_vdefs'] = vdefs
     outdir = args[args.index('--out') + 1] if '--out' in args else \
         os.path.join(ROOT, 'build', os.path.basename(appdir.rstrip('/')) + ('-' + edition if edition else ''))
@@ -563,7 +583,18 @@ def main():
         for c in range(d['_chunks']):
             banks.append((nb, d['_page'] + 2 * c))
             nb += 1
-    write_cfg(app, bdir, banks, pgfree)
+    dual, meta = None, None
+    if dual_ed:
+        # the other edition (the stock 9918A's kernel and modules), built on its own; then this one is built with a loader
+        # that asks the chip and takes the bank set that suits it (docs/TMS9918A.md, "Choosing at start-up")
+        other = bdir + '-' + dual_ed
+        run(sys.executable, os.path.abspath(__file__), appdir, '--edition', dual_ed, '--out', other)
+        meta = json.load(open(os.path.join(other, 'banks.json')))
+        if meta['video'] != 'tms9918a':
+            die('--dual: edition "%s" must have "video": "tms9918a" (it has "%s")' % (dual_ed, meta['video']))
+        app['min_pages'] = max(app['min_pages'], meta['min_pages'])
+        dual = {'kbank': 0, 'banks': [tuple(b) for b in meta['banks']]}      # (the numbers come when the banks are put together)
+    write_cfg(app, bdir, banks, pgfree, dual)
     incs = [appdir, bdir, os.path.join(ROOT, 'kernel'), os.path.join(ROOT, 'gen'), os.path.join(ROOT, 'lib')]
     kincs = [bdir, os.path.join(ROOT, 'kernel'), os.path.join(ROOT, 'gen'), os.path.join(ROOT, 'lib')]    # the kernel never sees the application's files...
     ksrc = os.path.join(ROOT, 'kernel')
@@ -612,7 +643,7 @@ def main():
         print('kernel build ID %08X: module programs (tools/skmodprog.py) are built against this kernel.equ' % crc)
     loader = asm(os.path.join(ksrc, 'loader.a99'), os.path.join(bdir, 'loader.bin'), kincs,
                  os.path.join(bdir, 'loader.lst'), None,
-                 ((['WITHEA5'] + (['WITHMODPRG'] if app['modprog'] else []) + (['WITHEA5DIAG'] if app.get('ea5_diag') else [])) if app['ea5'] else []) + vdefs)
+                 ((['WITHEA5'] + (['WITHMODPRG'] if app['modprog'] else []) + (['WITHEA5DIAG'] if app.get('ea5_diag') else [])) if app['ea5'] else []) + vdefs + (['DUAL'] if dual else []))
     ds = os.path.join(appdir, 'databank.a99')
     ds = ds if os.path.exists(ds) else os.path.join(ksrc, 'databank.a99')
     data = asm(ds, os.path.join(bdir, 'databank.bin'), incs, os.path.join(bdir, 'databank.lst'), defs=vdefs)
@@ -663,6 +694,29 @@ def main():
     for n, sz in sizes:
         if sz > BANK:
             die('%s is %d bytes: over its 8K bank' % (n, sz))
+    if dual:
+        # the second bank set after the first: the 9918A kernel, then each of its banks that no bank of this build already is
+        # (the data bank and the data files usually are), and the loader again, now that it can be told which numbers they have
+        raw = open(meta['image'], 'rb').read()
+        other = [raw[i * BANK:(i + 1) * BANK] for i in range(meta['nimages'])]
+        have = [b.ljust(BANK, b'\0') for b in images]
+        kbank = len(have)
+        have.append(other[1])
+        table = []
+        for bank, page in meta['banks']:
+            j = next((k for k in range(2, kbank) if have[k] == other[bank]), None)
+            if j is None:
+                have.append(other[bank])
+                j = len(have) - 1
+            table.append((j, page))
+        shared = len(meta['banks']) - (len(have) - kbank - 1)
+        dual = {'kbank': kbank, 'banks': table}
+        write_cfg(app, bdir, banks, pgfree, dual)
+        loader = asm(os.path.join(ksrc, 'loader.a99'), os.path.join(bdir, 'loader.bin'), kincs, os.path.join(bdir, 'loader.lst'), None,
+                     ((['WITHEA5'] + (['WITHMODPRG'] if app['modprog'] else []) + (['WITHEA5DIAG'] if app.get('ea5_diag') else [])) if app['ea5'] else []) + vdefs + ['DUAL'])
+        images = [loader] + have[1:]
+        print('dual: the 9918A edition "%s" follows: its kernel is bank %d, %d of its %d other banks are new, %d shared with this build' %
+              (dual_ed, kbank, len(have) - kbank - 1, len(meta['banks']), shared))
     n = 1
     while n < len(images):
         n *= 2
@@ -670,6 +724,8 @@ def main():
     image = b''.join(b.ljust(BANK, b'\0') for b in images).ljust(n * BANK, b'\0')
     out = os.path.join(bdir, app['name'].lower().replace(' ', '') + '8.bin')
     open(out, 'wb').write(image)
+    json.dump({'video': app['video'], 'min_pages': app['min_pages'], 'banks': banks, 'nimages': len(images), 'image': out},
+              open(os.path.join(bdir, 'banks.json'), 'w'))      # (what a --dual build of another edition reads)
     if '--disk' in args:
         write_disk(app, bdir, images, kincs, ksrc, args)
     print('kernel %d bytes (ends >%04X, %d free %s)' % (len(kernel), 0xA000 + len(kernel), kmax - len(kernel),

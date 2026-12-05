@@ -20,19 +20,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import skdisk
 
-RENAMES = {'amsinit': 'amsini', 'databank': 'databk', 'modules': 'module', 'kresident': 'kres', 'dskboot': 'dskbt', 'picture': 'pictur', 'modstub': 'modstb'}
-NOTKERNEL = ('v9938', 'video99', 'v99det')      # the V9938 kernel's files (docs/V9938.md): about 100 sectors the disk does not have
-NOTHERE = ('bitmap', 'inflate', 'tipimouse', 'pio', 'spmpix', 'sermouse', 'tipimsg')          # lib/ includes that do not fit: the disk had 54 sectors free and they need about 120 (tipimouse's name is also too long)
+RENAMES = {'amsinit': 'amsini', 'databank': 'databk', 'modules': 'module', 'kresident': 'kres', 'dskboot': 'dskbt', 'modstub': 'modstb'}
+NOTKERNEL = ('v9938', 'video99', 'v99det', 'video9918')      # the V9938 kernel's files (docs/V9938.md) and the TMS9918A kernel's (docs/TMS9918A.md): the disk does not have the room
+NOTHERE = ('bitmap', 'inflate', 'tipimouse', 'pio', 'spmpix', 'sermouse', 'tipimsg', 'plaything', 'picture')          # lib/ includes that do not fit: the disk had 54 sectors free and they need about 120 (tipimouse's name is also too long)
 NOTES = """SOURCES - the SAMS Kernel's sources, to read and edit on the TI.
 
 Every file is DIS/VAR 80.  Open one in the workbench: N, the name, then E.
 (NAME/A99 on the disk is NAME.a99 in the repository.)
 
-SEVEN FILES HAVE SHORTER NAMES: a TI file name has 10 characters at most.
+SIX FILES HAVE SHORTER NAMES: a TI file name has 10 characters at most.
    MODULE/A99  is modules.a99      AMSINI/A99  is amsinit.a99
    DATABK/A99  is databank.a99     KRES/A99    is kresident.a99
-   DSKBT/A99   is dskboot.a99      PICTUR/A99  is picture.a99
-   MODSTB/A99  is modstub.a99
+   DSKBT/A99   is dskboot.a99      MODSTB/A99  is modstub.a99
 The COPY lines that name them are changed in the copies here to match.
 
 ALSO HERE: the generated FONT/A99 and KEYTAB/A99 (tools/font.py and keytab.py
@@ -43,13 +42,14 @@ FRONT/A99 (the editor example's front module) are two programs for the
 workbench's disk.
 
 NOT HERE: lib/bitmap.a99, lib/inflate.a99, lib/tipimsg.a99, lib/tipimouse.a99,
-lib/sermouse.a99, lib/pio.a99 and lib/spmpix.a99 (the optional drawing,
-DEFLATE, TIPI message, TIPI mouse, serial mouse, parallel port and sprite-pixel
+lib/sermouse.a99, lib/pio.a99, lib/plaything.a99, lib/picture.a99 and
+lib/spmpix.a99 (the optional drawing, DEFLATE, TIPI message, TIPI mouse, serial
+mouse, parallel port, PicoPEB byte channel, picture and sprite-pixel
 includes): the disk has no room for them.  Copy them from the repository.
 
-NOT HERE: kernel/v9938.a99, video99.a99 and v99det.a99 (the V9938 build's
-files: the disk has no room for them, and the kernel is not assembled on the
-TI).  Copy them from the repository.
+NOT HERE: kernel/v9938.a99, video99.a99, v99det.a99 and video9918.a99 (the
+V9938 build's and the TMS9918A build's files: the disk has no room for them,
+and the kernel is not assembled on the TI).  Copy them from the repository.
 
 NOT HERE: APPCFG/A99, APPNAME/A99 and APPMSG/A99.  The build writes them for
 each application from its app.json.  So the kernel cannot be assembled on the

@@ -77,7 +77,12 @@ F18P1  MOVB *R1+,@VDPWD        0R byte
 * console's reset does not lock it, and a program after us that expects a
 * 9918A (or unlocks without asking first) would otherwise find it unlocked
 * (Glasswork's TI-99/4A edition had to lock it itself).  F18UNL asks before
-* it unlocks, so the kernel's own programs are not affected.
+* it unlocks, so the kernel's own programs are not affected.  A PICO9918
+* (VDPPIC) takes a write to VR57 as a step of the unlock sequence and never
+* locks on it (its source, vrEmuTms9918WriteRegValue): it is locked by VR50
+* = >C0 instead, which also resets its registers and puts back the palette
+* of its own settings, as at its power-up (1.46.1; before, it stayed
+* unlocked).  Not on an F18A: bit 6 of VR50 is its GPU's line trigger.
 F18OFF .enter
        MOV  @F18FLG,R0
        JEQ  FOF9
@@ -91,7 +96,10 @@ FOF2    CLR  R0                 the standard sixteen colours
        LI   R2,16
        BL   @F18PAL            (leaves VR47 = 0)
        LI   R0,>B91C           VR57: unlocked, any write locks it
-       BL   @VDPWR
+       MOV  @VDPPIC,R1
+       JEQ  FOF3
+       LI   R0,>B2C0           a PICO9918: VR50 reset, which locks it
+FOF3   BL   @VDPWR
 FOF9    .leave
        RT
 * VR10, VR11, VR19, VR24-VR31 (tile layer 2, interrupt line, palette selects,

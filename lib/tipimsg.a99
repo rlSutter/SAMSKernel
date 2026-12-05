@@ -1,8 +1,9 @@
 *======================================================================
-* tipimsg.a99 - messages to and from the TIPI's Raspberry Pi, with a time
-* limit and a length limit (an optional include: COPY "tipimsg.a99" into
-* a module, after kernel.equ; lib/tipimouse.a99 needs it too).  About 380
-* bytes; uses one word of the kernel's stack (R10) in TPRECV.
+* tipimsg.a99 - messages to and from the TIPI's Raspberry Pi, or the
+* PicoPEB's Pico standing in for it, with a time limit and a length limit
+* (an optional include: COPY "tipimsg.a99" into a module, after
+* kernel.equ; lib/tipimouse.a99 needs it too).  About 650 bytes; uses one
+* word of the kernel's stack (R10) in TPRECV on a TIPI.
 *
 * TPFIND finds the card; TPSEND sends a message; TPRECV receives one.
 *
@@ -34,6 +35,23 @@
 * Waiting too long leaves the exchange part way; the next message starts
 * with a reset, which puts both ends in step again.
 *
+* THE PICOPEB (1.46.0).  The PicoPEB's DSR card (CRU >1100 unless moved)
+* has TIPI as its first device and the same two words at >4010 and >4012,
+* but its routines do not use the four ports: read from its ROM (DSR.ROM
+* in the PicoPEB's release, as a disassembly), sendmsg writes the length
+* (a word) at >5002 and the bytes from >5004, in the card's RAM, then
+* writes >E400 to >5000 and waits, with no limit, until the Pico has
+* changed that word, by which time the answer is in the same buffer;
+* recvmsg waits for nothing and copies the length at >5002 and that many
+* bytes (up to >5FFF) to the caller's buffer, whatever its size.  TPFIND
+* knows that ROM by twelve of its words (R1 = 2); TPSEND and TPRECV then
+* do the same with a limit on each wait and on what is kept.  So on a
+* PicoPEB a message has one answer, there after TPSEND, and TPRECV reads
+* it (calling TPRECV twice reads it twice).  A message may be 4,092 bytes
+* at most there.  Tested against a model of that reading
+* (tools/ppebmail.py); not tried on a PicoPEB.  What the Pico writes to
+* >5000 when it is done is not known: anything but >E400 is taken as done.
+*
 * THE BUILD OF THE CARD'S ROM.  The DSR source can be built with its ports
 * at >AFF9-AFFF and its waits left out (its "emulation" switch), for an
 * emulator.  TPFIND says which kind of ROM it found by looking at the start
@@ -56,9 +74,10 @@ TPRCI  EQU  >5FF9                the Pi's control in
 * SAMS's) for a ROM with a valid header whose first device is named TIPI.
 * R0 = its CRU base, or 0 if none.  R1 = 0 its recvmsg (the word at
 * >4010) is the hardware build's code, so TPSEND and TPRECV may be used;
-* 1 it is not (an emulator's build, an older or other ROM, or no valid
-* word there): use the ROM's own routines.  The card is left off.  Uses
-* R0-R3, R12.
+* 2 it is the PicoPEB's (1.46.0), so they may be used with R0 = the CRU
+* base + 2; 1 it is neither (an emulator's build, an older or other ROM,
+* or no valid word there): use the ROM's own routines.  The card is left
+* off.  Uses R0-R3, R12.
 TPFIND MOV  R0,R12
        JNE  TPF1
        LI   R12,>1000
@@ -96,24 +115,74 @@ TPFF   LI   R1,1               until shown otherwise: not ours to drive
        LI   R3,TPSIG            its first seven words, as in the source
        LI   R0,7
 TPF2   C    *R2+,*R3+
-       JNE  TPF9
+       JNE  TPF4
        DEC  R0
        JNE  TPF2
        CLR  R1                 the hardware build's code
+       JMP  TPF9
+TPF4   LI   R3,TPPRS           not the TIPI's: the PicoPEB's?  Its words:
+       MOV  @>4010,R2          recvmsg's first four, then sendmsg's, then
+TPF5   MOV  R2,R0              the four at sendmsg + >20
+       ANDI R0,>E001           an even address in the ROM's window?
+       CI   R0,>4000
+       JNE  TPF9               (R1 = 1)
+       LI   R0,4
+TPF6   C    *R2+,*R3+
+       JNE  TPF9
+       DEC  R0
+       JNE  TPF6
+       CI   R3,TPPRS+8
+       JNE  TPF7B
+       MOV  @>4012,R2          sendmsg
+       JMP  TPF5
+TPF7B  CI   R3,TPPRS+16
+       JNE  TPF8B
+       AI   R2,>18             sendmsg + >20
+       JMP  TPF5
+TPF8B  LI   R1,2               the PicoPEB's message buffer
 TPF9   SBZ  0
        MOV  R12,R0
        RT
 
 * TPSEND - send a message to the Pi.  R0 = the card's CRU base (TPFIND),
-* R1 = the bytes, R2 = how many (0 to 32,767; 0 sends just the length),
-* R3 = how many times to look for the Pi's answer at each step before
-* giving up (0: as long as it takes, as the ROM's routine does).  R0 = 0
-* sent; 1 the Pi did not answer in time (the message is cut short).  R3 is
-* kept.  Uses R0-R2, R7-R9, R12.
+* plus 2 for a PicoPEB (TPFIND's R1 = 2), R1 = the bytes, R2 = how many (0
+* to 32,767, 4,092 on a PicoPEB; 0 sends just the length), R3 = how many
+* times to look for the Pi's answer at each step before giving up (0: as
+* long as it takes, as the ROM's routine does).  R0 = 0 sent; 1 the Pi did
+* not answer in time (on a TIPI the message is cut short; on a PicoPEB it
+* is whole in the buffer, and the Pico may still take it: the next TPSEND
+* or TPRECV first waits for that); 2 too long for a PicoPEB (nothing
+* sent); 3 R0's low byte is neither 0 nor 2 (nothing done).  R3 is kept.
+* Uses R0-R2, R7-R9, R12.
 TPSEND MOV  R11,R9
        MOV  R0,R12
+       ANDI R12,>FF00
        SBO  0                  the card's ROM, and its ports, on
-       LI   R7,>F100           reset
+       ANDI R0,>00FF           which card?
+       JEQ  TPSHW
+       CI   R0,2
+       JNE  TPBAD
+       CI   R2,TPPMAX          the PicoPEB's
+       JH   TPSLG
+       BL   @TPPW              its last message answered?
+       JNE  TPSTO
+       LI   R7,>5002
+       MOV  R2,*R7+            the length
+       MOV  R2,R0
+       JEQ  TPSP2
+TPSP1  MOVB *R1+,*R7+          the bytes
+       DEC  R0
+       JNE  TPSP1
+TPSP2  MOV  @TPPGO,@>5000      "take it"
+       BL   @TPPW              taken, and the answer there?
+       JNE  TPSTO
+       JMP  TPSOK
+TPSLG  LI   R0,2               too long for the PicoPEB's buffer
+       JMP  TPSE
+TPBAD  LI   R0,3               R0's low byte: neither 0 nor 2
+       CLR  R1
+       JMP  TPSE
+TPSHW  LI   R7,>F100           the TIPI's: reset
        BL   @TPX
        JNE  TPSTO
        LI   R7,>0200           write a byte
@@ -138,18 +207,49 @@ TPSTO  LI   R0,1               no answer
 TPSE   SBZ  0
        B    *R9
 
-* TPRECV - receive a message from the Pi.  R0 = the card's CRU base, R1 =
-* the buffer, R2 = the most bytes to keep there (0 to 32,767), R3 = the
-* looks at each step (0: as long as it takes).  R0 = 0 received; 1 the Pi
-* did not answer in time; 2 the message was longer than R2: its first R2
-* bytes are kept and the rest read and dropped (so the exchange ends in
-* step).  R1 = the bytes kept.  Nothing is written past R2 bytes.  R3 is
-* kept.  Uses R0-R2, R7-R9, R12, and a word of the stack (R10).
+* TPRECV - receive a message from the Pi.  R0 = the card's CRU base (plus
+* 2 for a PicoPEB), R1 = the buffer, R2 = the most bytes to keep there (0
+* to 32,767), R3 = the looks at each step (0: as long as it takes).  R0 =
+* 0 received; 1 the Pi did not answer in time; 2 the message was longer
+* than R2: its first R2 bytes are kept and the rest read and dropped (so
+* the exchange ends in step); 3 R0's low byte is neither 0 nor 2.  R1 =
+* the bytes kept.  Nothing is written past R2 bytes.  On a PicoPEB it reads
+* the answer to the last TPSEND, waiting only while the Pico has not
+* answered it.  R3 is kept.  Uses R0-R2, R7-R9, R12, and on a TIPI a word
+* of the stack (R10).
 TPRECV MOV  R11,R9
-       DECT R10
-       MOV  R2,*R10            the most to keep
        MOV  R0,R12
+       ANDI R12,>FF00
        SBO  0
+       ANDI R0,>00FF           which card?
+       JEQ  TPRHW
+       CI   R0,2
+       JNE  TPBAD
+       BL   @TPPW              the PicoPEB's: the answer there?
+       JNE  TPRPTO
+       LI   R7,>5002
+       MOV  *R7+,R0            its length
+       CI   R0,TPPMAX
+       JLE  TPRP1
+       LI   R0,TPPMAX          (no more than the buffer holds)
+TPRP1  CLR  R8                 kept
+TPRP2  MOV  R0,R0
+       JEQ  TPRP4              all of it
+       MOV  R2,R2
+       JEQ  TPRP3              no room for the rest
+       MOVB *R7+,*R1+
+       INC  R8
+       DEC  R0
+       DEC  R2
+       JMP  TPRP2
+TPRP3  LI   R0,2
+TPRP4  MOV  R8,R1
+       JMP  TPR6
+TPRPTO LI   R0,1               no answer
+       CLR  R1
+       JMP  TPR6
+TPRHW  DECT R10                the TIPI's
+       MOV  R2,*R10            the most to keep
        LI   R7,>F100           reset
        BL   @TPX
        JNE  TPRTO
@@ -208,10 +308,34 @@ TPX2   XOR  @TPBIT,R7
        C    R7,R7              EQ
        RT
 
+* TPPW - wait while the word at >5000 is >E400 (the PicoPEB has a message
+* it has not answered), looking at most R3 times (0: no limit).  EQ: it is
+* not.  NE: not in time.  Uses R8.
+TPPW   MOV  R3,R8
+       JEQ  TPPW3
+TPPW1  C    @>5000,@TPPGO
+       JNE  TPPW2
+       DEC  R8
+       JNE  TPPW1
+       CI   R8,1               NE
+       RT
+TPPW3  C    @>5000,@TPPGO
+       JEQ  TPPW3
+TPPW2  C    R8,R8              EQ
+       RT
+
 TPBIT  DATA >0100
 * the start of the hardware build's recvmsg: LI R2,>F100 / MOVB R2,@>5FFD
 * / CB @>5FF9,R2 / JNE -2
 TPSIG  DATA >0202,>F100,>D802,>5FFD,>90A0,>5FF9,>16FD
+* the PicoPEB's ROM: the first four words of its recvmsg (CLR R5 / LI
+* R2,>5002 / MOV *R2+,R0), of its sendmsg (CLR R4 / LI R2,>5002 / MOV
+* R0,*R2+), and the four at sendmsg + >20 (LI R2,>E400 / MOV R2,@>5000)
+TPPRS  DATA >04C5,>0202,>5002,>C032
+       DATA >04C4,>0202,>5002,>CC80
+       DATA >0202,>E400,>C802,>5000
+TPPGO  DATA >E400              the PicoPEB's "a message for you"
+TPPMAX EQU  4092               its buffer, >5004-5FFF
 TPHAA  BYTE >AA
        EVEN
 * a device list entry's name: its length byte, then TIPI

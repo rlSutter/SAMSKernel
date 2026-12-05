@@ -5,6 +5,8 @@ mode and option the kernel sets, and for the registers beyond them (`VREG`): wha
 text routines do in it, and what to watch for. The screenshots are drawn by `tools/f18render.py` from the simulator running
 `examples/modes`, one screen per mode: that program is the worked example, and `tests/test_kernel.py modes` checks the pixels of each.
 
+This is the F18A's reference. A kernel built for the stock TMS9918A (`"video": "tms9918a"`) has only Text 40, Graphics I, Graphics II and Multicolor, with the options `VOSPR`, `VOS16`, `VOSMG` and `VODOFF`; `docs/TMS9918A.md` says what `VMODE` does with the rest.
+
 **How far to trust this.** The mode rules (which register selects what, how an attribute picks a palette entry, where sprites and layers draw)
 are those of js99er's F18A emulation, itself written from the F18A's documentation. I have not checked them against a real F18A, and
 parts the demo does not exercise (listed in part 12) I have not checked at all.
@@ -235,7 +237,7 @@ Without `VOSPR` the stop-sprite register (VR51) is 0: nothing is drawn however t
 | 0 | Y, one less than the screen row of its top line (the F18A can also use the true Y: VR49 bit 3) |
 | 1 | X |
 | 2 | pattern number (a multiple of 4 for a 16 x 16 sprite) |
-| 3 | bits 3-0 colour (the palette select with enhanced colour); bit 7 early clock (X - 32); bit 6 flip x; bit 5 flip y; bit 4 force 16 x 16 for this sprite |
+| 3 | bits 3-0 colour (the palette select with enhanced colour); bit 7 early clock (X - 32); bit 6 flip x; bit 5 flip y; bit 4 force 16 x 16 for this sprite (**on a PICO9918, when all sprites are already 16 x 16, bit 4 makes the sprite opaque instead**: its 0 pixels drawn in its own colour, or colour 0 of its palette set with enhanced colour) |
 
 **Sprite motion** (1.32.0, `"motion": true`: 226 bytes of kernel). The kernel's own mover, because the console's (the interrupt routine adding a velocity to each sprite) is switched off. The program owns a **motion table** in its RAM,
 8 bytes a sprite: Y and X as words of 8.8 fixed point (the high byte is the attribute table's own byte), then the Y and X velocities, signed 8.8 dots a frame (`>0100` one dot a frame down or right, `>FF00` one up or left, `>0080` a dot every other
@@ -393,7 +395,7 @@ The F18A is also a 9918A-compatible: VR0-VR7 mean what they do on the 9918A, and
 - **Text 80's bitmap layer** is untested (part 10). **Linking, horizontal interrupt, the scan lines, the GPU beyond `VSHIFT`, page sizes** are available through `VREG` but the kernel's tests do not exercise them.
 - **The renderer is not the F18A.** It reproduces js99er's drawing, which I read and ported, and the demo's colours and positions are checked against it. A real F18A may differ in details; confirm each mode you rely on on the
   hardware (`examples/modes` is the program to run: keys `1-9 0 A-E`).
-- **PAL and 50 Hz, the PICO9918:** the F18A registers above are those of the F18A. The kernel treats a PICO9918 as an F18A, but I did not test its modes.
+- **PAL and 50 Hz, the PICO9918:** the F18A registers above are those of the F18A. The kernel treats a PICO9918 as an F18A, but I did not test its modes. From its source (vrEmuTms9918 `a3bdf73`, as pinned by pico9918 `7eddc42`, read for 1.46.1): sprite attribute bit 4 is "opaque" when all sprites are 16 x 16 (above); **a sprite whose four attribute bytes are all 0 is not drawn** while it is unlocked (so a sprite at 0,0 with pattern 0 and colour nibble 0, visible with enhanced colour on an F18A, is not on a PICO9918: move it, or give it another pattern); VR0 bit 3 (`>08`) with VR49 bit 6 selects 48 or 60 rows there (no kernel mode sets it); locked, it ignores writes to registers above 7 instead of putting them on VR0-VR7.
 - **Sound, joysticks** are not video.
 
 ## 13. Trying the modes

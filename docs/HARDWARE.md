@@ -9,6 +9,8 @@ Lantern Coast and Press on real machines, but **the kernel as packaged here has 
 in the simulator** (with and without TI's real console interrupt routine). Treat the first run on a
 real machine as a test: run `examples/diag` and press CTRL T.
 
+A build for the stock TMS9918A (`docs/TMS9918A.md`) has no F18A check at all: the loader asks the video chip nothing, and a `--dual` cartridge takes the 9918A's kernel when no F18A answers instead of refusing.
+
 ## Boot: the loader's four checks
 
 The loader (cartridge bank 0, `loader.a99`) runs these before it loads anything:
@@ -28,7 +30,11 @@ The loader (cartridge bank 0, `loader.a99`) runs these before it loads anything:
 4. **F18A.** The lock-safe `F18UNL` (an unlock sequence sent to an *unlocked* F18A locks it: so
    first ask by reading status register 1), then `F18DET` (status register 1 reads `111xxxxx`). A
    PICO9918 (ID `>E8`) is accepted as F18A-compatible and flagged in `VDPPIC`. The firmware version
-   is read from status register 14.
+   is read from status register 14 (a PICO9918 gives `>1A`, the F18A version it stands in for).
+   **At quit** `F18OFF` locks the chip again: one write to VR57 on an F18A; on a PICO9918, which
+   takes any `>1C` write to VR57 as a step of the unlock sequence and is only locked by a reset,
+   `VR50 = >C0` (registers reset, its configured palette back), since 1.46.1. Read from its source
+   (vrEmuTms9918 `a3bdf73`, as pinned by pico9918 `7eddc42`); not tried on one.
 
 A failed check shows a refusal screen in 40-column text with the console's own font (copied from
 GROM) and leaves the console interrupt routine's QUIT working, so FCTN = returns to the title. The

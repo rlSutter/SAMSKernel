@@ -109,6 +109,8 @@ class Machine:
         self.dvtypes = {}                # name -> the type code the catalog gives it (6: a directory as TIPI writes it; negative: protected)
         self.prints = {}        # printer devices (PIO..., PI.PIO...): full name -> bytes written, in order
         self.pi_clock = None    # PI.CLOCK's reply (a string), or None: no clock
+        self.clock_rec = None   # CLOCK's record (a string), or None: that device fails (error 7)
+        self.clock_opens = []   # the clock devices opened, in order ('PI.CLOCK', 'CLOCK')
         self.ftypes = {}        # name -> (variable?, internal?, record length); DIS/VAR 80 if absent
         self.bad_pages = set()
         self.console_rom = None  # the user's own 8K console ROM (bytes): the real interrupt routine runs
@@ -218,6 +220,11 @@ class Machine:
         self.pirom_msg = pim
         self.pi_msg = False
         self.pi_ports = None       # tools/tipiports.TipiPorts: the card's four ports and the Pi's side, for lib/tipimsg.a99
+                                   # (or tools/ppebmail.PpebMailbox: the PicoPEB's message buffer); the addresses it
+                                   # answers are pi_ports.lo to pi_ports.hi
+        # other cards (tools/plaything.PlayThing, ...): each has cru_base, on, cru_write(n, v), read(addr) -> a byte or
+        # None (not its address) and write(addr, val) -> True if it took it; looked at while its CRU bit 0 is set
+        self.cards = []
         self.pi_sent = []
         self.pi_replies = []
         self.pi_mouse = None
@@ -261,7 +268,9 @@ class Machine:
         # printer devices for M4: "PIO" (the parallel port) and "PI" (TIPI: PI.PIO,
         # PI.CLOCK), the same trap; what is written to them is kept in self.prints
         rom[0x50:0x52] = (0x4060).to_bytes(2, 'big'); rom[0x52:0x54] = (0x4030).to_bytes(2, 'big'); rom[0x54:0x58] = b'\x03PIO'
-        rom[0x60:0x62] = b'\x00\x00'; rom[0x62:0x64] = (0x4030).to_bytes(2, 'big'); rom[0x64:0x67] = b'\x02PI'
+        rom[0x60:0x62] = (0x4070).to_bytes(2, 'big'); rom[0x62:0x64] = (0x4030).to_bytes(2, 'big'); rom[0x64:0x67] = b'\x02PI'
+        # "CLOCK" (a Corcomp-style clock card's, the PicoPEB's): one record, self.clock_rec, if set (else error 7)
+        rom[0x70:0x72] = b'\x00\x00'; rom[0x72:0x74] = (0x4030).to_bytes(2, 'big'); rom[0x74:0x7A] = b'\x05CLOCK'
         rom[0x20:0x22] = b'\x00\x00'; rom[0x22:0x24] = (0x4040).to_bytes(2, 'big'); rom[0x24] = 0
         for i, w in enumerate((0x0180, 0x1302, 0x05CB, 0x045B, 0x045B)):
             rom[0x30 + 2 * i: 0x32 + 2 * i] = w.to_bytes(2, 'big')
@@ -294,10 +303,15 @@ class Machine:
                     v = self.map[(addr - 0x4000) >> 1]
                     return (v & 0xFF) if not addr & 1 else 0xFF     # only the eight even-byte bits read back (Tekumel board)
                 return self.map[(addr - 0x4000) >> 1]
+            for c in self.cards:
+                if c.on:
+                    v = c.read(addr)
+                    if v is not None:
+                        return v
             if self.pp_on:
                 return self.pp_read(addr)
             if self.pi_on:
-                if self.pi_ports is not None and 0x5FF8 <= addr <= 0x5FFF:
+                if self.pi_ports is not None and self.pi_ports.lo <= addr <= self.pi_ports.hi:
                     v = self.pi_ports.read(addr)
                     if v is not None:
                         return v
@@ -361,9 +375,11 @@ class Machine:
                     self.map[i] = (self.map[i] & 0x0FF) | ((val & 0x0F) << 8) if addr & 1 else (self.map[i] & 0xF00) | val
                 elif not addr & 1:       # a card of 1M: the even byte is the page; the odd byte is ignored
                     self.map[i] = val
+            elif any(c.on and c.write(addr, val) for c in self.cards):
+                pass
             elif self.pp_on:
                 self.pp_write(addr, val)
-            elif self.pi_on and self.pi_ports is not None and 0x5FF8 <= addr <= 0x5FFF:
+            elif self.pi_on and self.pi_ports is not None and self.pi_ports.lo <= addr <= self.pi_ports.hi:
                 self.pi_ports.write(addr, val)
             elif self.tifdc is not None and self.tifdc.rom_on:
                 self.tifdc.write(addr, val)
@@ -401,6 +417,8 @@ class Machine:
             lo, hi = self.vlatch, val
             self.vlatch = None
             if hi & 0x80:
+                if self.f18a and getattr(self, 'pico', False) and self.pico_reg(hi & 0x3F, lo):
+                    return
                 reg = hi & 0x3F if (self.f18a and self.unlocked) else hi & 0x07
                 if self.f18a and (hi & 0x3F) == 57:
                     # as js99er's F18A (and the real one): locked, two writes in a
@@ -415,6 +433,10 @@ class Machine:
                         self.vregs[57] = 0
                         self.unlocked = False
                     return
+                if (hi & 0x38) and not (self.f18a and self.unlocked) and self.v99 is None:
+                    # a chip that decodes three bits of the number (a stock 9918A, or a locked F18A): the write has landed on
+                    # a register 0-7.  Kept apart, so that a test can tell a program that never writes one (tms9918 group)
+                    self.__dict__.setdefault('stray_regs', []).append((hi & 0x3F, lo))
                 self.vregs[reg] = lo
                 # every register write kept (the tests look for stray ones: a VRAM
                 # address past >3FFF looks like one to a real VDP, while this
@@ -576,7 +598,43 @@ class Machine:
         self.pp_log.append(('tb', n, v))
         return v
 
+    def pico_reg(self, r, lo):
+        """A PICO9918's register writes where they differ from an F18A's (pico = True), from its source
+        (vrEmuTms9918WriteRegValue, vrEmuTms9918 a3bdf73, as pinned by pico9918 7eddc42): a write of >1C-1F to VR57 is
+        a step of the unlock sequence, locked or not, and two in a row unlock it (it never locks it); any other write
+        starts the count again; locked, a register above 7 is IGNORED (not VR0-VR7, as on a 9918A or an F18A);
+        unlocked, a write to VR50 with bit 7 set resets the registers to their defaults and LOCKS it (bit 6: the
+        palette back to its settings too).  True when the write is dealt with here.  Logged: pico_resets."""
+        if r == 57 and (lo & 0xFC) == 0x1C:
+            self.vregs[57] = 0x1C
+            self.pico_unlock = getattr(self, 'pico_unlock', 0) + 1
+            if self.pico_unlock == 2:
+                self.pico_unlock = 0
+                self.unlocked = True
+            return True
+        self.pico_unlock = 0
+        if not self.unlocked:
+            return r > 7
+        if r == 57:
+            self.vregs[57] = lo
+            return True
+        if r == 50 and lo & 0x80:
+            self.__dict__.setdefault('pico_resets', []).append(lo)
+            for i in range(64):
+                self.vregs[i] = 0
+            for i, v in ((1, 0x40), (3, 0x10), (4, 0x01), (5, 0x0A), (6, 0x02), (7, 0xF2), (30, 31), (48, 1), (51, 32), (54, 0x40)):
+                self.vregs[i] = v
+            self.unlocked = False
+            if lo & 0x40:
+                self.palette = dict(PICO_PAL)
+            return True
+        return False
+
     def cru_write(self, bit, v):
+        for c in self.cards:
+            if c.cru_base >> 1 <= bit < (c.cru_base >> 1) + 0x80:
+                c.cru_write(bit - (c.cru_base >> 1), v)
+                return
         n = self.pp_bit(bit)
         if n is not None:
             self.pp_cru_write(n, v)
@@ -657,6 +715,18 @@ class Machine:
             return self.record_op(pab, op, buf, 'PI:' + fname, fail)
         if dev in ('PIO', 'PI'):
             return self.printer_op(pab, op, buf, count, name, fname, fail)
+        if dev == 'CLOCK':
+            if op == 0:
+                self.clock_opens.append('CLOCK')
+                return True if self.clock_rec is not None else fail(7)
+            if op == 2:
+                data = self.clock_rec.encode()
+                self.vram[buf:buf + len(data)] = data
+                self.vram[pab + 5] = len(data)
+                return True
+            if op == 1:
+                return True
+            return fail(3)
         if self.disk_dir is None or dev != 'DSK1':
             return fail(0)
         path = os.path.join(self.disk_dir, 'DSK1', fname)
@@ -743,6 +813,7 @@ class Machine:
             self.phandles = {}
         if name.startswith('PI.') and fname.split('.')[0] == 'CLOCK':
             if op == 0:
+                self.clock_opens.append('PI.CLOCK')
                 if self.pi_clock is None:
                     return fail(7)
                 self.phandles[pab] = 'clock'
@@ -1333,6 +1404,11 @@ def load_console_rom(path):
     if len(d) != 8192:
         raise ValueError('a console ROM is 8192 bytes')
     return d
+
+# a PICO9918's palette after VR50 = >C0 (its settings' palette; here the 9918A's sixteen colours, its default)
+PICO_PAL = dict(enumerate((0x000, 0x000, 0x2C3, 0x5D6, 0x54F, 0x76F, 0xD54, 0x4EF,
+                           0xF54, 0xF76, 0xDC3, 0xED6, 0x2B2, 0xC5C, 0xCCC, 0xFFF)))
+
 
 def run(cart, keys='', frames=None, f18a=True, sams=True, pages=128, setup=None, version=0x19, rom=None, v9938=False):
     """Boot the cartridge as the console menu would and run the key script;

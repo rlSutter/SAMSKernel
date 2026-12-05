@@ -1,0 +1,388 @@
+*======================================================================
+* video9918.a99 - the display modes of a TMS9918A kernel (app.json "video":
+* "tms9918a"), in place of video.a99: the same routines (LDSCHM SETSCH VREG
+* VMODE VSHIFT T80INI F18PAL F18UNL F18OFF) for the stock chip of the
+* TI-99/4A.  docs/TMS9918A.md is the guide.
+*======================================================================
+* WHAT THE STOCK CHIP HAS.  16K of VRAM; Text 40 (24 rows of 40 columns, two
+* colours for the whole screen), Graphics I (32 x 24 tiles, a colour for each
+* eight tiles), Graphics II (256 x 192, two colours for each row of eight
+* pixels), Multicolor (64 x 48 blocks); 32 sprites, four to a line, 8 x 8 or
+* 16 x 16, magnified or not; a fixed palette of 15 colours and transparent.
+* Eight write-only registers; it decodes only the low three bits of a register
+* number.  No 80 columns, no 30 rows, no colour for each position, no palette,
+* no second tile layer, no bitmap layer, no scrolling, no DMA.
+*
+* WHAT A PROGRAM GETS, IN ONE LINE.  The calls it makes for the F18A still
+* assemble and run: a mode the chip lacks becomes the nearest it has (Text 80
+* becomes Text 40, 30 rows become 24), the options it lacks are dropped, the
+* palette and the F18A's registers are left alone (VDPWR drops a write to a
+* register above VR7), and the colour roles become the nearest of the chip's
+* own colours.  VMODE answers with the mode it really set.
+*
+* COLOUR.  The F18A (and the V9938) turn a role into a colour through a
+* palette, so a cell, a tile or a sprite names a role and the scheme says
+* what it looks like.  The 9918A has no palette: a colour number in VRAM IS a
+* colour.  So LDSCHM works out, for each of the 16 roles of the current scheme,
+* the nearest of the chip's colours (ROLMAP, a byte a role), uses them for
+* VR7 (text colour and backdrop) and for Graphics I's colour table, and
+* ROLCLR gives a program the colour of a role for the tables it writes itself.
+* The colours of a program that sets its own palette with F18PAL are the
+* chip's, not its own.
+
+* LDSCHM - load colour scheme SCHEME (0-4): find the 9918A colour nearest to
+* each of its 16 palette entries (ROLMAP), write VR7 (the text colour, the
+* backdrop) and, in Graphics I, the 32 bytes of the colour table.  Maps the
+* data bank into slot B and puts back what was there.  Uses R0-R4, R7, R12
+* (R5, R6, R8 and R9 are kept).
+LDSCHM .enter
+       .push R5
+       .push R6
+       .push R8
+       .push R9
+       MOV  @CURBE,R0
+       .push R0
+       MOV  @CURBF,R0
+       .push R0
+       LI   R0,PGDATA
+       BL   @PAGEB
+       MOV  @SCHEME,R1         scheme * 32 bytes
+       SLA  R1,5
+       AI   R1,DSCHEM
+       MOV  R1,@RLPTR
+       CLR  @RLIDX
+LDS1   MOV  @RLPTR,R1          the next palette entry
+       MOV  *R1+,R0
+       MOV  R1,@RLPTR
+       BL   @NEARC             R0 = the 9918A colour nearest to it (1-15)
+       MOV  @RLIDX,R1
+       SWPB R0
+       MOVB R0,@ROLMAP(R1)     that role's colour
+       INC  R1
+       MOV  R1,@RLIDX
+       CI   R1,16
+       JL   LDS1
+       .pop R1                 slot B back, as it was
+       .pop R0
+       BL   @SETPB
+       CLR  R1
+       CLR  R2
+       MOVB @ROLMAP+RTEXT,R1   the text colour on the page colour; the same
+       MOVB @ROLMAP+RBG,R2     colour twice would be an empty screen: white
+       CB   R1,R2              text, or black on white
+       JNE  LDS2
+       LI   R1,>0F00
+       CB   R1,R2
+       JNE  LDS2
+       LI   R1,>0100
+LDS2   MOVB R1,@ROLMAP+RTEXT
+       MOV  R1,R3              the colour byte: text << 4 | page
+       SRL  R3,4
+       MOV  R2,R4
+       SRL  R4,8
+       A    R4,R3
+       SWPB R3
+       MOVB R3,@TXCOLB         (the high byte, as a byte argument is)
+       SWPB R3
+       MOV  R3,R0              VR7: the text colour and the backdrop
+       ORI  R0,>8700
+       BL   @VDPWR
+       MOV  @VMNUM,R0          Graphics I: its colour table (32 bytes)
+       CI   R0,VMGM1
+       JNE  LDS3
+       LI   R0,GM1CT
+       MOVB @TXCOLB,R1
+       LI   R2,32
+       BL   @VFILL
+LDS3   .pop R9
+       .pop R8
+       .pop R6
+       .pop R5
+       .leave
+       RT
+
+* NEARC - the 9918A colour (1-15) nearest to the F18A palette word >0RGB in
+* R0 (the least sum of squared differences of red, green and blue), in R0.
+* The chip's colours are STDRGB (the F18A's own power-up palette, which is the
+* 9918A's colours as a monitor shows them); transparent (0) is never chosen.
+* A tie goes to the lower number.  A leaf.  Uses R0-R9.
+NEARC  MOV  R0,R1
+       SRL  R1,8
+       ANDI R1,>000F           red
+       MOV  R0,R2
+       SRL  R2,4
+       ANDI R2,>000F           green
+       ANDI R0,>000F           blue
+       LI   R3,STDRGB          the 15 colours' words
+       LI   R4,>7FFF           the least distance found
+       LI   R6,1               the colour the loop is at
+NC1    MOV  *R3+,R7            its >0RGB
+       MOV  R7,R8
+       SRL  R8,8
+       ANDI R8,>000F
+       S    R1,R8              red difference, squared by the table
+       ABS  R8
+       MOVB @SQTAB(R8),R9
+       SRL  R9,8
+       MOV  R7,R8
+       SRL  R8,4
+       ANDI R8,>000F
+       S    R2,R8              green
+       ABS  R8
+       MOVB @SQTAB(R8),R8
+       SRL  R8,8
+       A    R8,R9
+       ANDI R7,>000F
+       S    R0,R7              blue
+       ABS  R7
+       MOVB @SQTAB(R7),R7
+       SRL  R7,8
+       A    R7,R9              the distance
+       C    R9,R4
+       JHE  NC2                no nearer than the best so far
+       MOV  R9,R4
+       MOV  R6,R5
+NC2    INC  R6
+       CI   R6,16
+       JL   NC1
+       MOV  R5,R0
+       RT
+* the squares of 0-15
+SQTAB  BYTE 0,1,4,9,16,25,36,49,64,81,100,121,144,169,196,225
+* colours 1-15 (black ... white), >0RGB
+STDRGB DATA >0000,>02C3,>05D6,>054F,>076F,>0D54,>04EF,>0F54
+       DATA >0F76,>0DC3,>0ED6,>02B2,>0C5C,>0CCC,>0FFF
+
+* ROLCLR - the 9918A colour (0-15) of colour role R0 (0-15) under the
+* current scheme, for the colour bytes a program writes itself (a tile's,
+* a sprite's, a Graphics II row's).  Returns it in R0 (a word).  In a kernel
+* for any other chip (F18A, V9938) the routine is a bare return: a role is a
+* palette entry there, so R0 already is the number (give it 0-15), and the
+* same source builds for both.  A leaf.  Uses R0.
+ROLCLR ANDI R0,>000F
+       AI   R0,ROLMAP
+       MOVB *R0,R0
+       SRL  R0,8
+       RT
+
+* SETSCH - make colour scheme R0 (0-4) the current one and load it.  The
+* screen is not rewritten: Text 40 and the backdrop follow at once; in
+* Graphics I the 32-byte colour table is the kernel's own, so a program
+* that wrote its own should write it again.  Uses R0-R4, R7, R12.
+SETSCH .enter
+       MOV  R0,@SCHEME
+       BL   @LDSCHM
+       .leave
+       RT
+
+* VREG - write register R0 with the byte in the high half of R1.  A register
+* above VR7 does not exist on this chip and VDPWR drops the write.  Uses
+* R0, R1.
+VREG   SRL  R1,8                the value, as the low byte
+       SWPB R0
+       ORI  R0,>8000           >80 | the register number, in the high byte
+       SOC  R1,R0
+       B    @VDPWR
+
+* F18PAL, F18UNL and F18OFF are the F18A's: here they do nothing, so that a
+* program written for the F18A runs.  (A stock chip has no palette and no
+* locked registers; the colours are the chip's own.)
+F18PAL
+F18UNL
+F18OFF RT
+
+* VMODE - set the display mode.  R0 = the base mode, R1 = the options.  The
+* modes the chip has are Text 40 (VMT40), Graphics I (VMGM1), Graphics II
+* (VMGM2) and Multicolor (VMMC); VMT80 and the V9938's Graphic 4 become
+* Text 40.  The options it has are VOSPR, VOS16, VOSMG and VODOFF; VO30, VOPOS,
+* VOTE1-3 and VOSE1-3 are dropped.  Turns the display off, writes VR0-VR7,
+* clears the tables (sprites ended at the first), loads the glyphs of the
+* text modes and Graphics I, loads the colour scheme (LDSCHM), sets the text
+* routines' variables (TXCOLS TXROWS TXCELLS NAMBAS; TXATTR is 0: there is
+* no attribute for a position) and turns the display on (unless VODOFF: then
+* VSHOW does).  Returns R0 = the mode set and R1 = the options kept, which
+* are also in VMNUM and VMOPT.  Uses R0-R9, R12 and what PAGEB uses; slot B
+* is left as it was.
+VMODE  .enter
+       CI   R0,VMMC            a mode the chip has: Text 40, GM1, GM2, MC
+       JH   VM0
+       MOV  R0,R0
+       JNE  VM0A
+VM0    LI   R0,VMT40           Text 80 or Graphic 4: Text 40 instead
+VM0A   MOV  R0,@VMNUM
+       ANDI R1,VOSPR+VOS16+VOSMG+VODOFF
+       MOV  R1,@VMOPT
+       LI   R0,>81A0           VR1: display off while we work
+       BL   @VDPWR
+       MOV  @VMNUM,R2          VR0-VR7 from MODTAB: 8 words a mode
+       SLA  R2,4
+       AI   R2,MODTAB
+       LI   R3,8
+VM2    MOV  *R2+,R0
+       BL   @VDPWR
+       DEC  R3
+       JNE  VM2
+       MOV  @VMNUM,R1          the geometry the text routines use
+       SLA  R1,1
+       MOV  @COLTAB(R1),@TXCOLS
+       LI   R0,24
+       MOV  R0,@TXROWS
+       MOV  @TXCOLS,R2
+       MPY  R0,R2              R2:R3 = columns * rows
+       MOV  R3,@TXCELLS
+       LI   R0,NAMTAB
+       MOV  @VMNUM,R1
+       CI   R1,VMGM2
+       JNE  VM7
+       LI   R0,NAMGM2
+VM7    MOV  R0,@NAMBAS
+       CLR  @TXATTR            no attribute table on this chip
+       BL   @LDSCHM            the colours: ROLMAP, VR7, Graphics I's table
+       BL   @VMTAB             the tables, the glyphs
+       MOV  @VMNUM,R1          last: display on, with the sprite size bits
+       SLA  R1,1
+       MOV  @VR1TAB(R1),R2
+       MOV  @VMOPT,R1
+       ANDI R1,VOS16           16 x 16 sprites: VR1 bit 1
+       JEQ  VM8
+       ORI  R2,>0002
+VM8    MOV  @VMOPT,R1
+       ANDI R1,VOSMG           magnified: bit 0
+       JEQ  VM9
+       ORI  R2,>0001
+VM9    SWPB R2
+* the console's copy, used when it blanks the screen, and VSHOW's value
+       MOVB  R2,@VR1CPY
+       SWPB R2
+       MOV  @VMOPT,R1
+       ANDI R1,VODOFF          left off: VSHOW turns it on
+       JEQ  VM9A
+       ANDI R2,>FFBF           VR1 bit 6 (>40): the display
+VM9A   MOV  R2,R0
+       ORI  R0,>8100
+       BL   @VDPWR
+       MOV  @VMNUM,R0          what was set
+       MOV  @VMOPT,R1
+       .leave
+       RT
+
+* VMTAB - the VRAM tables for the mode VMODE has just set up.  Uses R0-R9.
+VMTAB  .enter
+       MOV  @VMNUM,R0
+       CI   R0,VMGM2
+       JEQ  VT2                Graphics II
+       CI   R0,VMMC
+       JEQ  VT3                Multicolor
+* text-like: Text 40 and Graphics I
+       MOV  @NAMBAS,R0         the name table: spaces
+       LI   R1,>2000
+       MOV  @TXCELLS,R2
+       BL   @VFILL
+       MOV  @CURBE,R0          the glyphs, from the data bank
+       .push R0
+       MOV  @CURBF,R0
+       .push R0
+       LI   R0,PGDATA
+       BL   @PAGEB
+       LI   R0,PATTAB
+       LI   R1,DGLYPH
+       LI   R2,2048
+       BL   @VMBW
+       .pop R1
+       .pop R0
+       BL   @SETPB
+       JMP  VT4
+VT2    LI   R0,GM2PT           Graphics II: patterns blank ...
+       CLR  R1
+       LI   R2,6144
+       BL   @VFILL
+       LI   R0,GM2CT           ... colours text on the page ...
+       MOVB @TXCOLB,R1
+       LI   R2,6144
+       BL   @VFILL
+       LI   R0,NAMGM2          ... names 0-255 three times
+       BL   @VWAD
+       CLR  R1
+       LI   R2,768
+VT2A   MOVB R1,@VDPWD
+       AI   R1,>0100
+       DEC  R2
+       JNE  VT2A
+       JMP  VT4
+VT3    MOV  @NAMBAS,R0         Multicolor: names and the colour blocks blank
+       CLR  R1
+       MOV  @TXCELLS,R2
+       BL   @VFILL
+       LI   R0,PATTAB
+       CLR  R1
+       LI   R2,2048
+       BL   @VFILL
+VT4    LI   R0,SATAB           no sprites: the attribute table clear
+       MOV  @VMNUM,R1
+       CI   R1,VMGM2
+       JNE  VT5
+       LI   R0,GM2SAT
+VT5    CLR  R1
+       LI   R2,256
+       BL   @VFILL
+       LI   R0,SATAB           (Y >D0 ends the list)
+       MOV  @VMNUM,R1
+       CI   R1,VMGM2
+       JNE  VT5A
+       LI   R0,GM2SAT
+VT5A   LI   R1,>D000
+       BL   @VSBW
+       .leave
+       RT
+
+* the base registers of each mode: VR0 to VR7, (>80|reg)<<8 | value; the
+* display is off here, on at the end of VMODE (VR1TAB); VR7 is rewritten by
+* LDSCHM.  The first row (mode 0, Text 80) is never used: VMODE asks for
+* Text 40 instead.
+MODTAB DATA >8000,>81B0,>8200,>8328,>8403,>8528,>8606,>8721      Text 40
+       DATA >8000,>81B0,>8200,>8328,>8403,>8528,>8606,>8721      Text 40
+       DATA >8000,>81A0,>8200,>8327,>8403,>8528,>8606,>8721      Graphics I
+       DATA >8002,>81A0,>8206,>83FF,>8403,>8538,>8607,>8721      Graphics II
+       DATA >8000,>81A8,>8200,>8300,>8403,>8528,>8606,>8721      Multicolor
+VR1TAB DATA >00F0,>00F0,>00E0,>00E0,>00E8
+COLTAB DATA 40,40,32,32,32
+
+* VSHIFT - move R2 rows of TXCOLS bytes in VRAM from R0 to R1: R3 = 0
+* forwards, 2 backwards (R0 and R1 then point at the last byte of each
+* block).  The 9918A has no DMA: the CPU moves the bytes, one by one (slowly:
+* NODMA is set, so a program redraws rows instead).  Uses R0-R4.
+VSHIFT .enter
+       .push R5
+       .push R6
+       MOV  @TXCOLS,R4
+       MPY  R2,R4              R4:R5 = the bytes
+       MOV  R0,R6              the source
+       LI   R4,1               the step
+       MOV  R3,R3
+       JEQ  VSH1
+       NEG  R4
+VSH1   MOV  R6,R0
+       BL   @VRAD
+       MOVB @VDPRD,R2
+       MOV  R1,R0
+       BL   @VWAD
+       MOVB R2,@VDPWD
+       A    R4,R6
+       A    R4,R1
+       DEC  R5
+       JNE  VSH1
+       .pop R6
+       .pop R5
+       .leave
+       RT
+
+* T80INI - the boot mode: Text 40, 24 rows, and NODMA set (there is no DMA
+* engine).  (The name is the F18A's: the request is for Text 80.)  Uses
+* what VMODE uses.
+T80INI .enter
+       LI   R0,VMT80
+       LI   R1,VMDEF
+       BL   @VMODE
+       SETO @NODMA
+       .leave
+       RT

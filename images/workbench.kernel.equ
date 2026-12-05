@@ -13,7 +13,7 @@ arsize:
 atrtab:
        equ  >0a00  ;     
 box:
-       equ  >a9ba  ;     
+       equ  >a9c4  ;     
 brkf:
        equ  >20de  ;     
 cbank0:
@@ -29,9 +29,9 @@ ce_size:
 ce_type:
        equ  >000c  ;     
 clkget:
-       equ  >b56e  ;     
+       equ  >b578  ;     
 cls:
-       equ  >a986  ;     
+       equ  >a990  ;     
 cols:
        equ  >0050  ;     
 commonpg:
@@ -49,15 +49,15 @@ curcc:
 curcd:
        equ  >21ea  ;     
 decd:
-       equ  >aa72  ;     
+       equ  >aa7c  ;     
 decw:
-       equ  >a8a4  ;     
+       equ  >a8ae  ;     
 dglyph:
        equ  >e000  ;     
 dschem:
        equ  >e800  ;     
 dsrlnk:
-       equ  >b39e  ;     
+       equ  >b3a8  ;     
 dtday:
        equ  >20c4  ;     
 dtdow:
@@ -68,6 +68,8 @@ dtmin:
        equ  >20ca  ;     
 dtmon:
        equ  >20c2  ;     
+dtord:
+       equ  >201e  ;     
 dtsec:
        equ  >20cc  ;     
 dtyear:
@@ -87,19 +89,19 @@ fapp:
 fbufv:
        equ  >3600  ;     
 fcall:
-       equ  >b2d6  ;     
+       equ  >b2e0  ;     
 fcatnx:
-       equ  >b6d6  ;     
+       equ  >b70c  ;     
 fcatop:
-       equ  >b6b4  ;     
+       equ  >b6ea  ;     
 fcea:
        equ  >20d8  ;     
 fcend:
        equ  >00fe  ;     
 fclose:
-       equ  >b270  ;     
+       equ  >b27a  ;     
 fcnum:
-       equ  >b348  ;     
+       equ  >b352  ;     
 fcrb:
        equ  >20d6  ;     
 fd54:
@@ -115,7 +117,7 @@ fdd0:
 fdd2:
        equ  >2174  ;     
 fdelete:
-       equ  >b28c  ;     
+       equ  >b296  ;     
 fdent:
        equ  >216c  ;     
 fdisp:
@@ -131,9 +133,9 @@ fenofi:
 ferr:
        equ  >217a  ;     
 fexcat:
-       equ  >b86c  ;     
+       equ  >b8a2  ;     
 fexist:
-       equ  >b806  ;     
+       equ  >b83c  ;     
 fexn:
        equ  >20d4  ;     
 ffixed:
@@ -141,9 +143,9 @@ ffixed:
 fhot:
        equ  >2100  ;     
 filla:
-       equ  >a88a  ;     
+       equ  >a894  ;     
 filln:
-       equ  >a89c  ;     
+       equ  >a8a6  ;     
 fin:
        equ  >0400  ;     
 fintl:
@@ -151,7 +153,7 @@ fintl:
 flen:
        equ  >217c  ;     
 fload:
-       equ  >b29a  ;     
+       equ  >b2a4  ;     
 fmaxh:
        equ  >0003  ;     
 fnamb:
@@ -161,7 +163,7 @@ fnmp:
 fnopl:
        equ  >00fd  ;     
 fopen:
-       equ  >b174  ;     
+       equ  >b17e  ;     
 fout:
        equ  >0200  ;     
 fpab:
@@ -175,7 +177,7 @@ frame:
 frbuf:
        equ  >20d0  ;     
 fread:
-       equ  >b1e0  ;     
+       equ  >b1ea  ;     
 freect:
        equ  >20e4  ;     
 frel:
@@ -189,25 +191,25 @@ frmhk:
 frmstr:
        equ  >201c  ;     
 frread:
-       equ  >b67c  ;     
+       equ  >b6b2  ;     
 frwrite:
-       equ  >b694  ;     
+       equ  >b6ca  ;     
 fsave:
-       equ  >b2a0  ;     
+       equ  >b2aa  ;     
 fsel:
-       equ  >b154  ;     
+       equ  >b15e  ;     
 fselh:
        equ  >21fa  ;     
 fsr10:
        equ  >2168  ;     
 fsync:
-       equ  >b772  ;     
+       equ  >b7a8  ;     
 fupdt:
        equ  >0000  ;     
 fvar:
        equ  >1000  ;     
 fwrite:
-       equ  >b232  ;     
+       equ  >b23c  ;     
 g4base:
        equ  >8000  ;     
 g4page:
@@ -219,7 +221,7 @@ g4sct:
 g4spt:
        equ  >f000  ;     
 getpb:
-       equ  >a3a4  ;     
+       equ  >a3ae  ;     
 gm1ct:
        equ  >09c0  ;     
 gm2ct:
@@ -233,7 +235,7 @@ gm2spt:
 goarg:
        equ  >20a6  ;     
 gomod:
-       equ  >b06e  ;     
+       equ  >b078  ;     
 gplws:
        equ  >83e0  ;     
 gpuad:
@@ -247,11 +249,11 @@ grmrd:
 grmwa:
        equ  >9c02  ;     
 hex2:
-       equ  >a90e  ;     
+       equ  >a918  ;     
 hex4:
-       equ  >a94e  ;     
+       equ  >a958  ;     
 hexd:
-       equ  >a936  ;     
+       equ  >a940  ;     
 hot:
        equ  >8340  ;     
 isrflg:
@@ -273,7 +275,7 @@ joy1:
 joy2:
        equ  >21ee  ;     
 joyget:
-       equ  >a656  ;     
+       equ  >a660  ;     
 joykey:
        equ  >21f4  ;     
 joyn1:
@@ -301,7 +303,7 @@ kcount:
 kcurk:
        equ  >2014  ;     
 kdecod:
-       equ  >a464  ;     
+       equ  >a46e  ;     
 kdel:
        equ  >00f1  ;     
 kdown:
@@ -311,19 +313,19 @@ kenter:
 kerase:
        equ  >00f3  ;     
 keyget:
-       equ  >a6c6  ;     
+       equ  >a6d0  ;     
 keymap:
        equ  >2000  ;     
 kflush:
-       equ  >a6e6  ;     
+       equ  >a6f0  ;     
 khead:
        equ  >200e  ;     
 khold:
        equ  >2008  ;     
 kidle:
-       equ  >a6ee  ;     
+       equ  >a6f8  ;     
 kinit:
-       equ  >a3d2  ;     
+       equ  >a3dc  ;     
 kins:
        equ  >00f2  ;     
 klast:
@@ -335,13 +337,13 @@ klkey:
 kmods:
        equ  >200a  ;     
 kpfr:
-       equ  >a72e  ;     
+       equ  >a738  ;     
 kpoll:
-       equ  >a516  ;     
+       equ  >a520  ;     
 kproc:
        equ  >00f6  ;     
 kput:
-       equ  >a688  ;     
+       equ  >a692  ;     
 kquit:
        equ  >00fd  ;     
 kredo:
@@ -349,29 +351,29 @@ kredo:
 kright:
        equ  >00c4  ;     
 kscan:
-       equ  >a40c  ;     
+       equ  >a416  ;     
 ktail:
        equ  >2010  ;     
 kup:
        equ  >00c5  ;     
 kwait:
-       equ  >a77a  ;     
+       equ  >a784  ;     
 ldschm:
-       equ  >ab5a  ;     
+       equ  >ab64  ;     
 mapd:
-       equ  >a32c  ;     
+       equ  >a336  ;     
 mape:
-       equ  >a37e  ;     
+       equ  >a388  ;     
 mapf:
-       equ  >a390  ;     
+       equ  >a39a  ;     
 mappg:
-       equ  >a340  ;     
+       equ  >a34a  ;     
 mcent:
        equ  >20a0  ;     
 mcret:
        equ  >20a2  ;     
 modcall:
-       equ  >b030  ;     
+       equ  >b03a  ;     
 modmax:
        equ  >2000  ;     
 modram:
@@ -385,9 +387,9 @@ mupage:
 mupaus:
        equ  >21c2  ;     
 mupause:
-       equ  >b9e0  ;     
+       equ  >ba16  ;     
 muplay:
-       equ  >b93e  ;     
+       equ  >b974  ;     
 mupos:
        equ  >21c6  ;     
 mushd:
@@ -397,9 +399,9 @@ mushl:
 mustat:
        equ  >21c0  ;     
 mustop:
-       equ  >b9ba  ;     
+       equ  >b9f0  ;     
 mutick:
-       equ  >ba2e  ;     
+       equ  >ba64  ;     
 muwait:
        equ  >21c8  ;     
 nambas:
@@ -415,11 +417,11 @@ nodma:
 npages:
        equ  >8344  ;     
 pageb:
-       equ  >a358  ;     
+       equ  >a362  ;     
 palloc:
-       equ  >b0d8  ;     
+       equ  >b0e2  ;     
 palloca:
-       equ  >b0dc  ;     
+       equ  >b0e6  ;     
 pattab:
        equ  >1800  ;     
 pgboot:
@@ -447,7 +449,7 @@ pg_ed:
 pg_wb:
        equ  >0012  ;     
 pinit:
-       equ  >b078  ;     
+       equ  >b082  ;     
 poolbm:
        equ  >be00  ;     
 poolhi:
@@ -459,17 +461,17 @@ poolmx:
 poolwd:
        equ  >0100  ;     
 prels:
-       equ  >b134  ;     
+       equ  >b13e  ;     
 pressk:
-       equ  >ab4a  ;     
+       equ  >ab54  ;     
 prevpg:
        equ  >20a8  ;     
 prun:
-       equ  >b56e  ;     
+       equ  >b578  ;     
 putc:
-       equ  >a8e8  ;     
+       equ  >a8f2  ;     
 puts:
-       equ  >a856  ;     
+       equ  >a860  ;     
 quitf:
        equ  >8346  ;     
 raccnt:
@@ -490,8 +492,16 @@ rerror:
        equ  >0008  ;     
 rital:
        equ  >0004  ;     
+rlidx:
+       equ  >2032  ;     
+rlptr:
+       equ  >2030  ;     
 rmark:
        equ  >000e  ;     
+rolclr:
+       equ  >a106  ;     
+rolmap:
+       equ  >2020  ;     
 rows:
        equ  >001e  ;     
 rruler:
@@ -513,21 +523,21 @@ scrtch:
 scrtmo:
        equ  >83d6  ;     
 setpb:
-       equ  >a3ae  ;     
+       equ  >a3b8  ;     
 setsch:
-       equ  >abb6  ;     
+       equ  >abc0  ;     
 sfxown:
        equ  >20fe  ;     
 sfxpg:
        equ  >20f8  ;     
 sfxplay:
-       equ  >bb3a  ;     
+       equ  >bb70  ;     
 sfxpos:
        equ  >20fa  ;     
 sfxst:
        equ  >20f6  ;     
 sfxstop:
-       equ  >bb3a  ;     
+       equ  >bb70  ;     
 sfxwt:
        equ  >20fc  ;     
 snddur:
@@ -535,11 +545,11 @@ snddur:
 sndflg:
        equ  >83fd  ;     
 sndoff:
-       equ  >b9be  ;     
+       equ  >b9f4  ;     
 sndptc:
        equ  >83cc  ;     
 sndtone:
-       equ  >bb02  ;     
+       equ  >bb38  ;     
 sound:
        equ  >8400  ;     
 spmbxp:
@@ -559,13 +569,15 @@ sptab:
 stktop:
        equ  >4000  ;     
 t80ini:
-       equ  >af92  ;     
+       equ  >af9c  ;     
 tmrinc:
        equ  >83fc  ;     
 txattr:
        equ  >20f2  ;     
 txcells:
        equ  >20f0  ;     
+txcolb:
+       equ  >2034  ;     
 txcols:
        equ  >20ec  ;     
 txrows:
@@ -615,7 +627,7 @@ vmmc:
 vmnum:
        equ  >20e8  ;     
 vmode:
-       equ  >abd4  ;     
+       equ  >abde  ;     
 vmopt:
        equ  >20ea  ;     
 vmt40:
@@ -651,7 +663,7 @@ vr1cpy:
 vrad:
        equ  >a13e  ;     
 vreg:
-       equ  >abc6  ;     
+       equ  >abd0  ;     
 vr_back:
        equ  >0007  ;     
 vr_bmpad:
@@ -725,7 +737,7 @@ vsbr:
 vsbw:
        equ  >a1e6  ;     
 vshift:
-       equ  >af3a  ;     
+       equ  >af44  ;     
 vshow:
        equ  >a108  ;     
 vsync:
@@ -735,4 +747,4 @@ vwad:
 ws:
        equ  >8300  ;     
 yesno:
-       equ  >aae6  ;     
+       equ  >aaf0  ;     

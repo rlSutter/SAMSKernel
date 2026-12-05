@@ -27,11 +27,13 @@
 *     build of the TIPI's DSR (TPFIND looks), TPSEND and TPRECV do it
 *     themselves (lib/tipimsg.a99, from the DSR's source), with a limit on
 *     each wait and on the reply's length, so a Pi that does not answer
-*     gives an error instead of a hang; on any other ROM, the ROM's own
-*     routines: the address of a receive routine in the word at >4010 and
-*     of a send routine in >4012, called with the card's ROM on, in the
-*     GPL workspace >83E0, R0 = the length and R1 = the buffer, with BL
-*     (the TIPI's authors on AtariAge, and the DSR's source).  Those wait
+*     gives an error instead of a hang; on a PicoPEB (1.46.0), TPSEND
+*     and TPRECV too, through its message buffer; on any other ROM, the
+*     ROM's own routines: the address of a receive routine in the word
+*     at >4010 and of a send routine in >4012, called with the card's
+*     ROM on, in the GPL workspace >83E0, R0 = the length and R1 = the
+*     buffer, with BL (the TIPI's authors on AtariAge, and the DSR's
+*     source).  Those wait
 *     as long as the Pi takes, and write every byte it sends;
 *   - the author's own programs scale each movement by two thirds before
 *     they move a pointer, to slow it on a low resolution screen: the
@@ -48,7 +50,9 @@
 * each mouse; TMINIT fills it in and TMPOLL keeps it up to date:
 *   +0  the card's CRU base (the      +10  the buttons now (1 left, 2 right,
 *       high byte); +1: 0 TPSEND and       4 middle, ORed)
-*       TPRECV, 1 the ROM's routines  +12  the request byte, >20
+*       TPRECV, 1 the ROM's routines, +12  the request byte, >20
+*       2 TPSEND and TPRECV on a
+*       PicoPEB
 *   +2  x, 0 to xmax                 +13  the reply: x, y, buttons
 *   +4  y, 0 to ymax                 +16  0: movements as sent; not 0: each
 *   +6  xmax                              scaled by 2/3, toward zero, as
@@ -112,7 +116,11 @@ TMINIT MOV  R0,R6
        RT
 TMIS0  MOV  R1,R1
        JEQ  TMISF              the hardware build: TPSEND and TPRECV
-       SBO  0                  any other ROM: its own routines, if they
+       CI   R1,2
+       JNE  TMIS1
+       INCT R0                 +1 = 2: the PicoPEB's, TPSEND and TPRECV
+       JMP  TMISF
+TMIS1  SBO  0                  any other ROM: its own routines, if they
        LI   R1,>4010           are where they should be
 TMIS2  MOV  *R1,R2
        CI   R2,>4020
@@ -250,8 +258,9 @@ TMSX   MOV  R5,R11
 TMXCH  MOV  *R6,R0
        MOV  R0,R7
        ANDI R7,>00FF           +1: how to talk to the card
-       JNE  TMXRM              1: the ROM's routines
-       DECT R10                0: TPSEND and TPRECV, with the time limit
+       DEC  R7
+       JEQ  TMXRM              1: the ROM's routines
+       DECT R10                0 or 2: TPSEND and TPRECV, with the time limit
        MOV  R11,*R10
        DECT R10
        MOV  R3,*R10

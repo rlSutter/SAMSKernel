@@ -593,16 +593,20 @@ PRDOT  BYTE '.'
        .endif
 
 *----------------------------------------------------------------------
-* the clock: TIPI's PI.CLOCK
+* the clock: TIPI's PI.CLOCK, or CLOCK
 *----------------------------------------------------------------------
-* CLKGET - read TIPI's clock (the device PI.CLOCK, one record
-* "w,mm/dd/yy,HH:MM:SS":
-* the form of the Corcomp clock) into the words DTDOW DTMON DTDAY DTYEAR (two
-* digits) DTHOUR DTMIN DTSEC (0 if the record has no seconds).  R0 = 0 if it
-* worked; else the DSR's error (>FF: there is no such device, no TIPI) or 1 (a
-* record too short), and the words are 0.  It uses file handle 2 for a moment
-* and puts the selected handle back: do not call it while handle 2 holds an
-* open file of yours.  It is slow on a real TIPI (it asks the Pi).  Uses R0-R9.
+* CLKGET - read the clock: the device PI.CLOCK (TIPI's, and the PicoPEB's)
+* or, if there is none, CLOCK (1.46.0: the PicoPEB's, a Corcomp or other
+* clock card's); one record "w,mm/dd/yy,HH:MM:SS", the form of the
+* Corcomp clock, into the words DTDOW DTMON DTDAY DTYEAR (two digits)
+* DTHOUR DTMIN DTSEC (0 if the record has no seconds).  If DTORD is not 0
+* the record's date is read as dd/mm/yy (a PicoPEB set to TMFT=1); DTMON
+* and DTDAY are the month and the day either way.  R0 = 0 if it worked;
+* else CLOCK's DSR error (>FF: no such device either) or 1 (a record too
+* short), and the words are 0.  The record's separators are not
+* checked.  It uses file handle 2 for a moment and puts the selected
+* handle back: do not call it while handle 2 holds an open file of yours.
+* It is slow on a real TIPI (it asks the Pi).  Uses R0-R9.
 CLKGET .enter
        LI   R1,DTDOW
        LI   R2,7
@@ -614,18 +618,25 @@ CG0    CLR  *R1+
        LI   R0,2
        BL   @FSEL
        LI   R2,CLKNM
+CG1    .push R2
        LI   R0,FIN+FVAR
        CLR  R1                 the record length: the device's own
        BL   @FOPEN
+       .pop R2
        MOV  R0,R0
-       JNE  CG8                no clock: its error
+       JEQ  CG2
+       CI   R2,CLKNM2
+       JEQ  CG8                no clock: CLOCK's error
+       LI   R2,CLKNM2          no PI.CLOCK: CLOCK
+       JMP  CG1
+CG2
        AI   R10,-80            a buffer on the stack
        MOV  R10,R1
        BL   @FREAD             R0 = 0 or an error; R2 = the record's length
        MOV  R0,R0
        JNE  CG7
        MOV  R2,R6
-       CI   R6,17              "w,mm/dd/yy,HH:MM" at least
+       CI   R6,16              "w,mm/dd/yy,HH:MM" at least (17 before 1.46.0)
        JL   CG6
        MOV  R10,R1
        MOVB *R1+,R0            the day of the week
@@ -652,7 +663,12 @@ CG0    CLR  *R1+
        INC  R1                 ':'
        BL   @CK2D
        MOV  R0,@DTSEC
-CG5    CLR  R0
+CG5    MOV  @DTORD,R0
+       JEQ  CG5A
+       MOV  @DTMON,R0          the record said day/month: put them right
+       MOV  @DTDAY,@DTMON
+       MOV  R0,@DTDAY
+CG5A   CLR  R0
        JMP  CG7
 CG6    LI   R0,1
        LI   R1,DTDOW           (nothing usable: the words stay 0)
@@ -669,6 +685,7 @@ CG8    .pop R3
        .leave
        RT
 CLKNM  STRI 'PI.CLOCK'
+CLKNM2 STRI 'CLOCK'
        EVEN
 
 * CK2D - the two decimal digits at R1 into R0, R1 past them.  Leaf.  Uses R0-R2.

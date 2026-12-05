@@ -87,7 +87,13 @@ MD1    LI   R0,44
        BL   @PUTS
        LI   R0,56              'F18A ' then the version as n.n
        LI   R1,SF18
+       MOV  @VDPPIC,R3         a PICO9918 (1.46.1): its name, no version
+       JEQ  MD2                (its >1A is the F18A version it stands in for)
+       LI   R1,SPICO
        LI   R2,ABAR
+       BL   @PUTS
+       JMP  MD3
+MD2    LI   R2,ABAR
        BL   @PUTS
        LI   R3,CHBUF
        LI   R4,>0300
@@ -103,7 +109,7 @@ MD1    LI   R0,44
        LI   R1,CHBUF
        LI   R2,ABAR
        BL   @PUTS
-       LI   R0,76
+MD3    LI   R0,76
        LI   R1,SINS
        LI   R2,ABAR
        BL   @PUTS
@@ -526,6 +532,7 @@ SBAR   STRI ' SAMS Kernel   diagnostic'
 S512   STRI 'SAMS 512K'
 S1M    STRI 'SAMS 1M+  '
 SF18   STRI 'F18A '
+SPICO  STRI 'PICO9918'
 SINS   STRI 'INS'
 SALPH  STRI 'ALPHA '
 SNOAL  STRI '      '
